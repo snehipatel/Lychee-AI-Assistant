@@ -1,0 +1,23 @@
+# Core - UIA automation
+pywinauto>=0.6.8
+uiautomation>=2.0.18
+
+# Voice input
+vosk>=0.3.45
+sounddevice>=0.5.0
+
+# Mining (Phase 5)
+mlxtend>=0.23.0
+pandas>=2.0.0
+
+# Dashboard (Phase 6)
+streamlit>=1.30.0
+
+# Testing
+pytest>=7.4.0
+
+# Stretch - ML classifier
+# scikit-learn>=1.3.0
+
+# Stretch - LLM fallback
+# groq>=0.4.0
