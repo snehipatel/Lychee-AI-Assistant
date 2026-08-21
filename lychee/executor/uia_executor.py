@@ -264,13 +264,13 @@ class UIAExecutor:
             wrapper.click_input()
             time.sleep(0.2)
 
-        # Use keyboard typing — works even when we can't get a direct
-        # element reference (e.g., Chrome's address bar)
+        # Use clipboard paste for fast, 100% accurate text entry without pywinauto key corruption
+        import pyperclip
         from pywinauto.keyboard import send_keys
 
-        # Escape special characters for send_keys
-        safe_text = text.replace("{", "{{").replace("}", "}}")
-        send_keys(safe_text, pause=0.02)
+        pyperclip.copy(text)
+        send_keys("^v")
+        time.sleep(0.1)
 
         if press_enter:
             time.sleep(0.1)
@@ -296,22 +296,21 @@ class UIAExecutor:
         # Ensure we have a browser connection
         app = self._get_app_connection_any_browser()
 
+        import pyperclip
         from pywinauto.keyboard import send_keys
 
         # Focus address bar via keyboard shortcut (works in all browsers)
         window = app.top_window()
         window.set_focus()
-        time.sleep(0.3)
+        time.sleep(0.25)
 
         send_keys("^l")  # Ctrl+L = focus address bar
-        time.sleep(0.3)
+        time.sleep(0.2)
 
-        # Clear existing content and type URL
-        send_keys("^a")  # Select all
-        time.sleep(0.1)
-
-        safe_url = url.replace("{", "{{").replace("}", "}}")
-        send_keys(safe_url, pause=0.02)
+        # Clear existing content and paste URL via clipboard
+        # This completely avoids pywinauto's send_keys '+' (which means Shift) corrupting spaces
+        pyperclip.copy(url)
+        send_keys("^v")  # Paste URL
         time.sleep(0.2)
 
         send_keys("{ENTER}")

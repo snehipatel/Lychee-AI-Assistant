@@ -3,15 +3,37 @@
 import os
 from pathlib import Path
 
-
 # ─── Paths ────────────────────────────────────────────────────────────────────
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 DB_PATH = DATA_DIR / "lychee.db"
+ENV_FILE = PROJECT_ROOT / ".env"
 
 # Ensure data directory exists
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# ─── Load .env if present (Zero-dependency parser) ───────────────────────────
+
+if ENV_FILE.exists():
+    try:
+        with open(ENV_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip().strip("'\"")
+                    if key and key not in os.environ:
+                        os.environ[key] = val
+    except Exception:
+        pass
+
+
+# ─── Optional LLM Settings ───────────────────────────────────────────────────
+
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 
 
 # ─── UIA Executor Settings ───────────────────────────────────────────────────

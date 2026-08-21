@@ -1,11 +1,12 @@
 """Lychee — AI Desktop Automation Assistant.
 
-Entry point supporting both voice and text input modes with RuleParser and Floating Desktop Overlay.
+Entry point supporting advanced speech recognition, smart LLM workflow planning,
+and a standalone floating cute 🍒 Lychee companion.
 
 Usage:
     python main.py              # Voice mode (default) — speak commands
     python main.py --text       # Text mode — type commands
-    python main.py --no-overlay # Run without floating desktop widget
+    python main.py --no-overlay # Run without floating companion
 """
 
 from __future__ import annotations
@@ -16,10 +17,10 @@ import sys
 import threading
 import uuid
 
-from lychee.executor.app_registry import resolve, UnknownAppError
-from lychee.executor.uia_executor import UIAExecutor, ExecutionError
-from lychee.parser.intent import Action, Intent
-from lychee.parser.rule_parser import RuleParser
+from lychee.core.pipeline import Pipeline
+from lychee.executor.uia_executor import UIAExecutor
+from lychee.input.speech_engine import SpeechEngine
+from lychee.parser.smart_parser import SmartParser
 from lychee.ui.floating_widget import FloatingWidget
 
 # ─── Logging Setup ────────────────────────────────────────────────────────────
@@ -54,7 +55,7 @@ def main() -> None:
     arg_parser.add_argument(
         "--no-overlay",
         action="store_true",
-        help="Disable the floating desktop overlay widget",
+        help="Disable the floating desktop mascot",
     )
     args = arg_parser.parse_args()
 
@@ -63,9 +64,9 @@ def main() -> None:
     _print_banner(mode)
 
     executor = UIAExecutor()
-    parser = RuleParser()
+    parser = SmartParser()
 
-    # Launch floating desktop widget
+    # Launch pure floating desktop mascot (cute single lychee on transparent canvas)
     overlay = None
     if not args.no_overlay:
         try:
@@ -74,11 +75,13 @@ def main() -> None:
         except Exception as e:
             logger.warning("Could not launch floating widget: %s", e)
 
+    pipeline = Pipeline(parser=parser, executor=executor, overlay=overlay)
+
     try:
         if mode == "voice":
-            _run_voice_mode(parser, executor, overlay)
+            _run_voice_mode(pipeline, overlay)
         else:
-            _run_text_mode(parser, executor, overlay)
+            _run_text_mode(pipeline)
     finally:
         if overlay:
             overlay.stop()
@@ -88,66 +91,47 @@ def _print_banner(mode: str) -> None:
     """Print the startup banner."""
     mode_icon = "🎤" if mode == "voice" else "⌨️"
     print()
-    print("  🍒 Lychee — AI Desktop Automation Assistant")
+    print("  🍒 Lychee — Smart AI Desktop Assistant")
     print(f"  Session: {SESSION_ID[:8]}...")
     print(f"  Mode: {mode_icon} {mode.capitalize()}")
-    print("  Widget: 🍒 Floating Desktop Icon Active (Bottom-Right)")
+    print("  Companion: 🍒 Cute Single Lychee Active on Bottom-Right")
     print()
 
 
 # ─── Voice Mode ──────────────────────────────────────────────────────────────
 
 def _run_voice_mode(
-    parser: RuleParser,
-    executor: UIAExecutor,
+    pipeline: Pipeline,
     overlay: FloatingWidget | None = None,
 ) -> None:
-    """Run with Vosk voice recognition."""
-    try:
-        from lychee.input.voice_input import VoiceInput, VoiceInputError
-    except ImportError:
-        print("  ⚠ Voice dependencies not installed.")
-        print("  Install with: pip install vosk sounddevice")
-        print("  Falling back to text mode...\n")
-        _run_text_mode(parser, executor, overlay)
-        return
-
-    voice = VoiceInput()
+    """Run with high-accuracy Natural Language SpeechEngine."""
+    engine = SpeechEngine()
     exec_lock = threading.Lock()
 
     def on_command(text: str) -> None:
-        """Called when a complete utterance is recognized."""
+        """Called when user finishes speaking a sentence."""
         if not text:
             return
 
         with exec_lock:
-            print(f"\r  🎤 Heard: {text!r}" + " " * 30)
-            if overlay:
-                overlay.set_heard(text)
-
-            _process_command(text, parser, executor, overlay)
+            print(f"\n  🎤 Heard: {text!r}")
+            results = pipeline.execute_command(text)
+            for r in results:
+                status = "✓" if r.get("success", False) else "✗"
+                print(f"  {status} {r.get('message', '')} ({r.get('duration_ms', 0):.0f}ms)")
             print("\n  🎤 Listening...", flush=True)
-            if overlay:
-                overlay.set_listening()
 
-    def on_partial(text: str) -> None:
-        """Called during speech (partial recognition)."""
-        if text:
-            display = f"  🎤 ... {text}"
-            print(f"\r{display}" + " " * max(0, 60 - len(display)), end="", flush=True)
-            if overlay:
-                overlay.set_partial(text)
-
-    voice.on_command = on_command
-    voice.on_partial = on_partial
+    engine.on_command = on_command
 
     try:
-        voice.start()
+        engine.start()
         print("  🎤 Listening... (say 'quit' or 'exit' to stop)")
-        print("  💡 Try: 'open chrome', 'go to youtube.com', 'open notepad', 'close notepad'")
+        print("  💡 Try: 'start video of one shot OOPs using java on youtube'")
+        print("  💡 Try: 'search for latest AI news on google and open notepad'")
+        print("  💡 Try: 'open notepad', 'close notepad', 'open calculator'")
         print()
 
-        while voice.is_running:
+        while engine.is_running:
             try:
                 raw = input("")
                 if raw.strip().lower() in ("quit", "exit", "q"):
@@ -158,22 +142,18 @@ def _run_voice_mode(
     except Exception as e:
         print(f"\n  ⚠ Voice error: {e}")
         print("  Falling back to text mode...\n")
-        _run_text_mode(parser, executor, overlay)
+        _run_text_mode(pipeline)
         return
     finally:
-        voice.stop()
+        engine.stop()
         print("\n  Goodbye!")
 
 
 # ─── Text Mode ───────────────────────────────────────────────────────────────
 
-def _run_text_mode(
-    parser: RuleParser,
-    executor: UIAExecutor,
-    overlay: FloatingWidget | None = None,
-) -> None:
+def _run_text_mode(pipeline: Pipeline) -> None:
     """Run with text input."""
-    print("  Type 'help' for commands, 'quit' to exit.\n")
+    print("  Type any command or query, 'help' for examples, 'quit' to exit.\n")
 
     while True:
         try:
@@ -193,88 +173,28 @@ def _run_text_mode(
             _print_help()
             continue
 
-        _process_command(raw, parser, executor, overlay)
-
-
-# ─── Command Processing ──────────────────────────────────────────────────────
-
-def _process_command(
-    raw: str,
-    parser: RuleParser,
-    executor: UIAExecutor,
-    overlay: FloatingWidget | None = None,
-) -> None:
-    """Parse and execute a command string (used by both voice and text modes)."""
-    intents = parser.parse(raw)
-
-    if not intents:
-        print(f"  ⚠ Empty or unrecognized command: {raw!r}")
-        if overlay:
-            overlay.set_error("Unknown command")
-        return
-
-    for intent in intents:
-        # Handle system shutdown/quit
-        if intent.action == Action.CLOSE_APP and intent.target == "lychee":
-            print("  Goodbye!")
-            if overlay:
-                overlay.stop()
-            sys.exit(0)
-
-        # Handle help
-        if intent.action == Action.UNKNOWN and intent.target == "help":
-            _print_help()
-            if overlay:
-                overlay.set_success("Help displayed")
-            continue
-
-        # Handle unknown/unrecognized
-        if intent.action == Action.UNKNOWN:
-            # Check if user just spoke an app name
-            try:
-                resolve(intent.target)
-                intent = Intent(action=Action.OPEN_APP, target=intent.target, raw_text=raw)
-            except UnknownAppError:
-                print(f"  ⚠ Unknown command: {raw!r}. Say or type 'help' for commands.")
-                if overlay:
-                    overlay.set_error(f"Unknown: {raw}")
-                continue
-
-        # Show executing on widget
-        if overlay:
-            overlay.set_executing(intent.target or intent.action.value)
-
-        # Execute intent via UIA
-        result = executor.execute(intent)
-        status = "✓" if result["success"] else "✗"
-        print(f"  {status} {result['message']} ({result['duration_ms']:.0f}ms)")
-
-        # Update overlay result
-        if overlay:
-            if result["success"]:
-                overlay.set_success(result["message"])
-            else:
-                overlay.set_error(result["message"])
+        results = pipeline.execute_command(raw)
+        for r in results:
+            status = "✓" if r.get("success", False) else "✗"
+            print(f"  {status} {r.get('message', '')} ({r.get('duration_ms', 0):.0f}ms)")
 
 
 def _print_help() -> None:
-    """Print available commands."""
+    """Print available commands and capabilities."""
     print("""
-  Commands (voice or text):
-    open <app>              Open an application (or just say app name)
-                            (e.g., chrome, notepad, edge, vscode, calculator,
-                             explorer, cmd, powershell, paint, task manager,
-                             spotify, discord, vlc, word, excel, powerpoint)
-    close <app> / close     Close application or active window
-                            (e.g., 'close notepad', 'notepad close', 'close')
-    go to <url>             Navigate to a URL (e.g. 'go to youtube.com')
-    search <query>          Google search (e.g. 'search for weather today')
-    type <text>             Type text into the focused element
-    minimize <app>          Minimize app window
-    maximize <app>          Maximize app window
-    save                    Send Ctrl+S (Save)
-    help                    Show this help
-    quit / exit             Exit Lychee
+  🍒 Lychee Smart Assistant Capabilities:
+    • YouTube & Media:      'start video of one shot OOPs using java on youtube'
+                            'play Bohemian Rhapsody on youtube'
+                            'play lofi beats on spotify'
+    • Web Search:           'search for weather in mumbai on google'
+                            'who is Alan Turing'
+                            'find best restaurants near me'
+    • Desktop Automation:   'open notepad and type hello world'
+                            'open vs code'
+                            'open calculator'
+                            'close notepad' / 'notepad close' / 'close'
+    • Window Management:    'minimize chrome', 'maximize', 'save'
+    • System:               'help', 'quit' / 'exit'
 """)
 
 

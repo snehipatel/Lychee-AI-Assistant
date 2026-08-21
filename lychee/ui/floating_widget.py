@@ -1,16 +1,16 @@
-"""Floating Desktop Overlay Widget for Lychee.
+"""Pure Standalone Floating Lychee Mascot Widget.
 
-Provides an always-on-top, draggable floating 🍒 Lychee widget in the bottom-right
-of the screen that displays live voice status, recognized commands, and execution results.
+Displays ONLY the cute single Lychee mascot character with a 100% transparent background,
+floating seamlessly in the bottom-right of the screen (no cards, no background boxes, no side text).
 
 Features:
-- Cute single lychee character icon with glossy chic aesthetic.
-- Always-on-top, borderless floating widget with glassmorphism aesthetic.
-- Animated glowing pulse ring when listening / processing.
-- Live speech bubble toast showing recognized text and command execution output.
-- Draggable anywhere on the desktop (drag with left mouse button).
-- Thread-safe status update API (can be called from voice thread or UIA executor).
-- Right-click menu for quick actions (Mute, Clear, Exit).
+- Pure transparent background (uses Windows transparentcolor keying).
+- Only the standalone cute single Lychee icon floats over desktop & applications.
+- Animated breathing glow halo around the fruit when active.
+- Small status LED indicator (Green = Listening, Amber = Executing, Cyan = Done).
+- Draggable anywhere with left mouse button.
+- Right-click menu (Mute, Exit).
+- Thread-safe update methods.
 """
 
 from __future__ import annotations
@@ -31,23 +31,18 @@ logger = logging.getLogger(__name__)
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _ICON_PATH = _ASSETS_DIR / "lychee_icon.png"
 
-# ─── Color Palette ────────────────────────────────────────────────────────────
-
-BG_DARK = "#12131C"          # Main dark container
-CARD_BG = "#1A1B29"          # Toast card background
-BORDER_COLOR = "#2F3146"     # Card border
-ACCENT_RED = "#FF2D55"       # Lychee ruby red
-ACCENT_GLOW = "#FF6B8B"      # Glow halo
-COLOR_LISTENING = "#00E676"  # Emerald green (active listening)
-COLOR_EXECUTING = "#FFD600"  # Amber yellow (running action)
-COLOR_SUCCESS = "#00E5FF"    # Cyan (action complete)
-COLOR_ERROR = "#FF1744"      # Red (action failed)
-TEXT_WHITE = "#FFFFFF"
-TEXT_MUTED = "#8E92B2"
+# Color constants
+TRANSPARENT_KEY = "#000001"   # Windows transparent color key
+ACCENT_RED = "#FF2D55"
+ACCENT_GLOW = "#FF6B8B"
+COLOR_LISTENING = "#00E676"   # Emerald green
+COLOR_EXECUTING = "#FFD600"   # Amber yellow
+COLOR_SUCCESS = "#00E5FF"     # Cyan
+COLOR_ERROR = "#FF1744"       # Red
 
 
 class FloatingWidget:
-    """Always-on-top floating desktop icon and status HUD for Lychee."""
+    """Always-on-top pure floating Lychee mascot companion."""
 
     def __init__(self, on_exit: Callable[[], None] | None = None) -> None:
         self.on_exit = on_exit
@@ -56,31 +51,27 @@ class FloatingWidget:
         self._thread: threading.Thread | None = None
         self._root: tk.Tk | None = None
         self._canvas: tk.Canvas | None = None
-        self._lychee_photo = None  # Holds persistent reference to ImageTk.PhotoImage
+        self._lychee_photo = None
 
-        # Toast state
-        self._toast_visible = False
-        self._toast_hide_timer = None
+        # State
+        self._current_state = "listening"  # "listening", "executing", "success", "error", "idle"
         self._pulse_angle = 0.0
         self._pulse_id = None
-        self._current_state = "listening"  # "listening", "executing", "success", "error", "idle"
-        self._current_text = "Listening..."
-        self._current_subtext = ""
 
-        # Drag & drop state
+        # Drag & drop
         self._drag_start_x = 0
         self._drag_start_y = 0
 
     # ─── Public Thread-Safe API ───────────────────────────────────────────────
 
     def start(self) -> None:
-        """Launch the floating widget in a background GUI thread."""
+        """Launch the floating mascot in a background GUI thread."""
         if self._running:
             return
         self._running = True
         self._thread = threading.Thread(target=self._run_tk_thread, daemon=True)
         self._thread.start()
-        logger.info("🍒 Floating desktop widget launched.")
+        logger.info("🍒 Floating Lychee mascot launched.")
 
     def stop(self) -> None:
         """Close and destroy the floating widget."""
@@ -89,27 +80,27 @@ class FloatingWidget:
 
     def set_listening(self) -> None:
         """Set widget status to active listening."""
-        self._post_to_gui(lambda: self._apply_state("listening", "Listening...", "Say a command"))
+        self._post_to_gui(lambda: self._set_state("listening"))
 
     def set_partial(self, partial_text: str) -> None:
-        """Update widget with live speech-in-progress text."""
-        self._post_to_gui(lambda: self._apply_state("listening", f"... {partial_text}", "Hearing speech"))
+        """User is currently speaking."""
+        self._post_to_gui(lambda: self._set_state("listening"))
 
     def set_heard(self, command_text: str) -> None:
-        """Update widget with finalized recognized command."""
-        self._post_to_gui(lambda: self._apply_state("executing", f"🎤 {command_text}", "Executing..."))
+        """Command recognized, transitioning to execution."""
+        self._post_to_gui(lambda: self._set_state("executing"))
 
     def set_executing(self, action_name: str) -> None:
-        """Update widget with currently running action."""
-        self._post_to_gui(lambda: self._apply_state("executing", f"⚡ {action_name}", "Running action"))
+        """Executing action."""
+        self._post_to_gui(lambda: self._set_state("executing"))
 
     def set_success(self, message: str) -> None:
-        """Show successful action completion on the toast."""
-        self._post_to_gui(lambda: self._apply_state("success", f"✓ {message}", "Success"))
+        """Action completed successfully."""
+        self._post_to_gui(lambda: self._set_state("success"))
 
     def set_error(self, message: str) -> None:
-        """Show error message on the toast."""
-        self._post_to_gui(lambda: self._apply_state("error", f"✗ {message}", "Action failed"))
+        """Action error."""
+        self._post_to_gui(lambda: self._set_state("error"))
 
     # ─── Internal GUI Thread ──────────────────────────────────────────────────
 
@@ -117,57 +108,60 @@ class FloatingWidget:
         """Queue a function to run safely on the Tkinter main loop."""
         self._command_queue.put(fn)
 
+    def _set_state(self, state: str) -> None:
+        self._current_state = state
+        self._redraw()
+
     def _load_icon(self) -> None:
-        """Load the cute lychee icon asset."""
+        """Load the cute single lychee icon asset."""
         try:
             from PIL import Image, ImageTk
             if _ICON_PATH.exists():
                 img = Image.open(_ICON_PATH).convert("RGBA")
-                # Resize to 42x42 to fit badge
-                img_resized = img.resize((42, 42), Image.Resampling.LANCZOS)
+                # 52x52 px size for the cute standalone fruit
+                img_resized = img.resize((52, 52), Image.Resampling.LANCZOS)
                 self._lychee_photo = ImageTk.PhotoImage(img_resized)
-                logger.debug("Cute Lychee icon loaded successfully.")
+                logger.debug("Cute Lychee mascot icon loaded.")
         except Exception as exc:
-            logger.debug("Could not load custom icon, using emoji fallback: %s", exc)
+            logger.debug("Could not load icon: %s", exc)
 
     def _run_tk_thread(self) -> None:
-        """Main thread loop for Tkinter GUI."""
+        """Main Tkinter loop with 100% transparent background."""
         root = tk.Tk()
         self._root = root
 
-        # Configure borderless, always-on-top window
+        # Configure 100% transparent borderless window
         root.overrideredirect(True)
         root.attributes("-topmost", True)
-        root.attributes("-alpha", 0.96)
-        root.config(bg=BG_DARK)
+        root.config(bg=TRANSPARENT_KEY)
+        root.attributes("-transparentcolor", TRANSPARENT_KEY)
 
-        # Load icon asset
+        # Load mascot icon
         self._load_icon()
 
-        # Calculate initial position: bottom-right corner above taskbar
+        # Place bottom-right
         screen_w = root.winfo_screenwidth()
         screen_h = root.winfo_screenheight()
 
-        widget_w = 264
-        widget_h = 70
-        init_x = screen_w - widget_w - 24
-        init_y = screen_h - widget_h - 60
+        widget_size = 76
+        init_x = screen_w - widget_size - 24
+        init_y = screen_h - widget_size - 60
 
-        root.geometry(f"{widget_w}x{widget_h}+{init_x}+{init_y}")
+        root.geometry(f"{widget_size}x{widget_size}+{init_x}+{init_y}")
 
-        # Make transparent background canvas
+        # Transparent Canvas
         canvas = tk.Canvas(
             root,
-            width=widget_w,
-            height=widget_h,
-            bg=BG_DARK,
+            width=widget_size,
+            height=widget_size,
+            bg=TRANSPARENT_KEY,
             highlightthickness=0,
             cursor="hand2",
         )
         canvas.pack(fill="both", expand=True)
         self._canvas = canvas
 
-        # Mouse Drag & Drop bindings
+        # Mouse bindings for drag & drop and menu
         canvas.bind("<Button-1>", self._on_drag_start)
         canvas.bind("<B1-Motion>", self._on_drag_motion)
         canvas.bind("<Button-3>", self._show_context_menu)
@@ -176,7 +170,6 @@ class FloatingWidget:
         self._process_queue()
         self._animate_pulse()
 
-        # Initial render
         self._redraw()
 
         try:
@@ -193,7 +186,7 @@ class FloatingWidget:
             self._root = None
 
     def _process_queue(self) -> None:
-        """Drain incoming cross-thread GUI update commands."""
+        """Drain cross-thread GUI update queue."""
         if not self._root:
             return
 
@@ -228,11 +221,10 @@ class FloatingWidget:
         """Right-click menu."""
         if not self._root:
             return
-        menu = tk.Menu(self._root, tearoff=0, bg=CARD_BG, fg=TEXT_WHITE, activebackground=ACCENT_RED)
-        menu.add_command(label="🍒 Lychee AI Assistant", state="disabled")
+        menu = tk.Menu(self._root, tearoff=0, bg="#1A1B29", fg="#FFFFFF", activebackground=ACCENT_RED)
+        menu.add_command(label="🍒 Lychee Assistant", state="disabled")
         menu.add_separator()
         menu.add_command(label="🎤 Status: " + self._current_state.capitalize(), state="disabled")
-        menu.add_command(label="🧹 Clear Toast", command=self._hide_toast)
         menu.add_separator()
         menu.add_command(label="❌ Exit Lychee", command=self._handle_exit)
         menu.tk_popup(event.x_root, event.y_root)
@@ -243,31 +235,10 @@ class FloatingWidget:
         self.stop()
         sys.exit(0)
 
-    # ─── State & Drawing ──────────────────────────────────────────────────────
-
-    def _apply_state(self, state: str, text: str, subtext: str) -> None:
-        self._current_state = state
-        self._current_text = text
-        self._current_subtext = subtext
-        self._toast_visible = True
-        self._redraw()
-
-        # Schedule toast auto-hide after 5 seconds if idle/success
-        if self._toast_hide_timer and self._root:
-            self._root.after_cancel(self._toast_hide_timer)
-            self._toast_hide_timer = None
-
-        if state in ("success", "error") and self._root:
-            self._toast_hide_timer = self._root.after(4500, self._hide_toast)
-
-    def _hide_toast(self) -> None:
-        self._current_text = "Listening..."
-        self._current_subtext = "Say a command"
-        self._current_state = "listening"
-        self._redraw()
+    # ─── Drawing ──────────────────────────────────────────────────────────────
 
     def _animate_pulse(self) -> None:
-        """Smooth breathing glow animation around the Lychee circle."""
+        """Breathing glow halo around the cute fruit."""
         if not self._running or not self._root:
             return
         self._pulse_angle += 0.12
@@ -278,25 +249,19 @@ class FloatingWidget:
         self._pulse_id = self._root.after(50, self._animate_pulse)
 
     def _redraw(self) -> None:
-        """Redraw all visual elements on the canvas."""
+        """Render standalone single lychee fruit with glow halo."""
         canvas = self._canvas
         if not canvas:
             return
 
         canvas.delete("all")
 
-        # Dimensions
-        w = 264
-        h = 70
-        icon_cx = 36
-        icon_cy = 35
+        cx = 38
+        cy = 38
 
-        # 1. Main Background Card (Glassmorphic Container)
-        self._draw_round_rect(canvas, 2, 2, w - 2, h - 2, radius=18, fill=CARD_BG, outline=BORDER_COLOR, width=1.5)
-
-        # 2. Glowing pulse halo around Lychee icon
-        pulse_scale = (math.sin(self._pulse_angle) + 1.0) / 2.0  # 0.0 -> 1.0
-        glow_r = 25 + int(pulse_scale * 4)
+        # 1. Animated Glow Halo around fruit
+        pulse_scale = (math.sin(self._pulse_angle) + 1.0) / 2.0
+        glow_r = 29 + int(pulse_scale * 4)
 
         glow_color = ACCENT_GLOW
         dot_color = COLOR_LISTENING
@@ -313,85 +278,27 @@ class FloatingWidget:
 
         # Draw outer pulse ring
         canvas.create_oval(
-            icon_cx - glow_r, icon_cy - glow_r,
-            icon_cx + glow_r, icon_cy + glow_r,
+            cx - glow_r, cy - glow_r,
+            cx + glow_r, cy + glow_r,
             outline=glow_color,
-            width=1.8,
+            width=2.0,
         )
 
-        # 3. Inner Icon Background Circle
-        canvas.create_oval(
-            icon_cx - 23, icon_cy - 23,
-            icon_cx + 23, icon_cy + 23,
-            fill="#231F2E",
-            outline=ACCENT_RED,
-            width=1.5,
-        )
-
-        # 4. Cute Single Lychee Icon / Emoji
+        # 2. Render cute single Lychee mascot image
         if self._lychee_photo:
-            canvas.create_image(icon_cx, icon_cy, image=self._lychee_photo)
+            canvas.create_image(cx, cy, image=self._lychee_photo)
         else:
             canvas.create_text(
-                icon_cx, icon_cy - 1,
+                cx, cy,
                 text="🍒",
-                font=("Segoe UI Emoji", 16, "bold"),
+                font=("Segoe UI Emoji", 26, "bold"),
             )
 
-        # 5. Status Dot (bottom-right of icon circle)
+        # 3. Micro Status LED Dot on bottom-right of fruit
         canvas.create_oval(
-            icon_cx + 12, icon_cy + 11,
-            icon_cx + 21, icon_cy + 20,
+            cx + 14, cy + 14,
+            cx + 22, cy + 22,
             fill=dot_color,
-            outline=BG_DARK,
+            outline="#12131C",
             width=1.5,
         )
-
-        # 6. Text Header / Primary Command
-        primary_text = self._current_text
-        if len(primary_text) > 24:
-            primary_text = primary_text[:22] + "..."
-
-        canvas.create_text(
-            74, 24,
-            text=primary_text,
-            anchor="w",
-            fill=TEXT_WHITE,
-            font=("Segoe UI", 10, "bold"),
-        )
-
-        # 7. Text Subtitle / State message
-        sub_text = self._current_subtext or ("🎤 Voice Active" if self._current_state == "listening" else "Lychee Assistant")
-        if len(sub_text) > 28:
-            sub_text = sub_text[:26] + "..."
-
-        canvas.create_text(
-            74, 46,
-            text=sub_text,
-            anchor="w",
-            fill=TEXT_MUTED,
-            font=("Segoe UI", 8),
-        )
-
-    def _draw_round_rect(
-        self, canvas: tk.Canvas,
-        x1: float, y1: float, x2: float, y2: float,
-        radius: float = 25,
-        **kwargs
-    ) -> None:
-        """Draw a smooth rounded rectangle on Tkinter canvas."""
-        points = [
-            x1 + radius, y1,
-            x2 - radius, y1,
-            x2, y1,
-            x2, y1 + radius,
-            x2, y2 - radius,
-            x2, y2,
-            x2 - radius, y2,
-            x1 + radius, y2,
-            x1, y2,
-            x1, y2 - radius,
-            x1, y1 + radius,
-            x1, y1,
-        ]
-        canvas.create_polygon(points, smooth=True, **kwargs)

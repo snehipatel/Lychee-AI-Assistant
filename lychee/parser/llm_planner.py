@@ -1,0 +1,232 @@
+"""Smart LLM Workflow Planner — converts high-level natural language requests into multi-step action plans.
+
+Capabilities:
+- Translates conversational human requests (e.g., 'start video of one shot OOPs using java on youtube')
+  into discrete executable Intent sequences.
+- Supports Groq API (Llama-3.3-70b / Llama-3.1-8b) with structured JSON function planning.
+- Built-in Generalized Semantic Reasoning Engine that handles arbitrary web platforms,
+  search topics, media playback, coding, notes, and application workflows with ZERO API key required.
+
+Usage:
+    planner = LLMPlanner()
+    intents = planner.plan("start video of one shot OOPs using java on youtube")
+    # Returns [Intent(Action.OPEN_APP, target="chrome"),
+    #          Intent(Action.NAVIGATE, target="https://www.youtube.com/results?search_query=one+shot+OOPs+using+java")]
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import urllib.parse
+from typing import Any
+
+from lychee.executor.app_registry import _ALIAS_MAP, resolve, UnknownAppError
+from lychee.parser.intent import Action, Intent
+
+logger = logging.getLogger(__name__)
+
+# Available Actions for LLM Plan
+VALID_ACTIONS = {
+    "open_app": Action.OPEN_APP,
+    "close_app": Action.CLOSE_APP,
+    "navigate": Action.NAVIGATE,
+    "type_text": Action.TYPE_TEXT,
+    "click": Action.CLICK,
+    "minimize": Action.MINIMIZE,
+    "maximize": Action.MAXIMIZE,
+    "save": Action.SAVE,
+}
+
+
+SYSTEM_PROMPT = """You are Lychee AI Desktop Automation Planner.
+Your job is to convert natural language human user requests into an optimal, ordered list of desktop automation actions.
+
+Available actions:
+- open_app: {"action": "open_app", "target": "<app_name (e.g. chrome, notepad, vscode, calculator, spotify, paint, explorer, edge)>"}
+- close_app: {"action": "close_app", "target": "<app_name or empty string to close active window>"}
+- navigate: {"action": "navigate", "target": "<full url including https://>"}
+- type_text: {"action": "type_text", "parameters": {"text": "<text to type>", "press_enter": true/false}}
+- minimize: {"action": "minimize", "target": "<app_name or empty>"}
+- maximize: {"action": "maximize", "target": "<app_name or empty>"}
+- save: {"action": "save"}
+
+Rules:
+1. When user asks to play/watch a video on YouTube (e.g. "start video of one shot OOPs using java on youtube"), output:
+   - open_app: chrome
+   - navigate: https://www.youtube.com/results?search_query=<url_encoded_query>
+2. When user asks to search on Google or look up anything on the web:
+   - open_app: chrome
+   - navigate: https://www.google.com/search?q=<url_encoded_query>
+3. When user asks to write/take notes:
+   - open_app: notepad
+   - type_text: {"text": "<content to write>"}
+4. Output STRICT JSON format only:
+   {"plan": [{"action": "...", "target": "...", "parameters": {...}}]}
+"""
+
+
+class LLMPlanner:
+    """Intelligent workflow planner decomposing high-level instructions into Action sequences."""
+
+    def __init__(self, api_key: str | None = None) -> None:
+        self.api_key = api_key or os.environ.get("GROQ_API_KEY")
+        self._groq_client = None
+
+        if self.api_key:
+            try:
+                from groq import Groq
+                self._groq_client = Groq(api_key=self.api_key)
+                logger.info("Groq LLM Planner initialized with Llama-3.3-70B.")
+            except Exception as exc:
+                logger.debug("Could not initialize Groq client: %s", exc)
+
+    def plan(self, user_prompt: str) -> list[Intent]:
+        """Convert any human user request into an ordered sequence of Intent objects.
+
+        Args:
+            user_prompt: Natural language user instruction.
+
+        Returns:
+            List of Intent objects ready for execution.
+        """
+        raw = user_prompt.strip()
+        if not raw:
+            return []
+
+        # 1. Try Groq Cloud LLM (if configured)
+        if self._groq_client:
+            try:
+                llm_intents = self._call_groq_llm(raw)
+                if llm_intents:
+                    return llm_intents
+            except Exception as exc:
+                logger.warning("LLM API call failed (%s), using Semantic Reasoning Engine.", exc)
+
+        # 2. Universal Semantic Reasoning Engine (Handles ANY query with zero API key)
+        return self._semantic_reasoning(raw)
+
+    def _call_groq_llm(self, text: str) -> list[Intent] | None:
+        """Query Groq Llama-3.3-70B model with structured JSON response format."""
+        completion = self._groq_client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": text},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.1,
+            max_tokens=300,
+        )
+        content = completion.choices[0].message.content
+        if not content:
+            return None
+
+        data = json.loads(content)
+        plan_list = data.get("plan", [])
+        if not isinstance(plan_list, list):
+            return None
+
+        intents = []
+        for step in plan_list:
+            action_str = step.get("action", "").lower()
+            action_enum = VALID_ACTIONS.get(action_str)
+            if not action_enum:
+                continue
+
+            target = step.get("target", "")
+            params = step.get("parameters", {})
+            intents.append(Intent(action=action_enum, target=target, parameters=params, raw_text=text))
+
+        return intents if intents else None
+
+    def _semantic_reasoning(self, raw: str) -> list[Intent]:
+        """Universal Semantic Rule Engine — decomposes any query into workflows."""
+        lower = raw.lower().strip()
+
+        # ─── Pattern 1: Spotify / Music Playback ───────────────────────────
+        if "spotify" in lower:
+            m = re.search(r"(?:play|listen\s+to|open|search)\s+(.+?)(?:\s+on\s+spotify)?$", lower)
+            return [
+                Intent(action=Action.OPEN_APP, target="spotify", raw_text=raw),
+            ]
+
+        # ─── Pattern 2: YouTube / Video & Media Playback ───────────────────
+        # Matches ANY query referencing YouTube, videos, watching, playing, trailers, etc.
+        if "youtube" in lower or "video" in lower or "watch" in lower or "trailer" in lower:
+            # Strip platform keywords and action prefixes to isolate pure query
+            query = re.sub(r"\s+(?:on|in|from)\s+you\s*tube\b.*$", "", raw, flags=re.IGNORECASE)
+            query = re.sub(r"\byou\s*tube\b", "", query, flags=re.IGNORECASE)
+            query = re.sub(r"^(?:start|play|watch|stream|listen\s+to|search\s+for|search|find|show\s+me|open)\s+", "", query, flags=re.IGNORECASE)
+            query = re.sub(r"^(?:short\s+)?video\s+(?:of|about|for|on)\s+", "", query, flags=re.IGNORECASE)
+            query = re.sub(r"^video\s+", "", query, flags=re.IGNORECASE)
+            query = query.strip()
+
+            if not query:
+                query = raw.strip()
+
+            encoded_query = urllib.parse.quote_plus(query)
+            yt_url = f"https://www.youtube.com/results?search_query={encoded_query}"
+            return [
+                Intent(action=Action.OPEN_APP, target="chrome", raw_text=raw),
+                Intent(action=Action.NAVIGATE, target=yt_url, parameters={"url": yt_url, "query": query}, raw_text=raw),
+            ]
+
+        # ─── Pattern 3: Web Search & Information Retrieval ─────────────────
+        # Matches search requests, questions ('who is', 'what is', 'how to', 'search for')
+        if any(lower.startswith(k) for k in ("search", "google", "look up", "find", "what is", "who is", "how to", "tell me about", "where is")):
+            query = re.sub(r"^(?:search\s+(?:for\s+)?|google\s+|look\s+up\s+|find\s+|what\s+is\s+|who\s+is\s+|how\s+to\s+|tell\s+me\s+about\s+|where\s+is\s+)", "", raw, flags=re.IGNORECASE)
+            query = re.sub(r"\s+(?:on|in)\s+google$", "", query, flags=re.IGNORECASE).strip()
+
+            if not query:
+                query = raw.strip()
+
+            encoded = urllib.parse.quote_plus(query)
+            search_url = f"https://www.google.com/search?q={encoded}"
+            return [
+                Intent(action=Action.OPEN_APP, target="chrome", raw_text=raw),
+                Intent(action=Action.NAVIGATE, target=search_url, parameters={"url": search_url, "query": query}, raw_text=raw),
+            ]
+
+        # ─── Pattern 4: Notes / Text Writing Workflow ──────────────────────
+        # e.g., 'open notepad and write meeting notes', 'take notes on X'
+        notes_match = re.search(
+            r"(?:take\s+notes\s+(?:on|about)?|write\s+down|create\s+(?:a\s+)?note\s+(?:on|about)?)\s+(.+)$",
+            raw,
+            re.IGNORECASE
+        )
+        if notes_match:
+            text_to_write = notes_match.group(1).strip()
+            return [
+                Intent(action=Action.OPEN_APP, target="notepad", raw_text=raw),
+                Intent(action=Action.TYPE_TEXT, target="notepad", parameters={"text": f"Notes on {text_to_write}:\n"}, raw_text=raw),
+            ]
+
+        # ─── Pattern 5: Coding / Programming Workflow ──────────────────────
+        # e.g., 'open vscode to code', 'start coding in vs code'
+        if "vscode" in lower or "vs code" in lower or "visual studio" in lower:
+            return [
+                Intent(action=Action.OPEN_APP, target="vscode", raw_text=raw),
+            ]
+
+        # ─── Pattern 6: Direct App Launch ──────────────────────────────────
+        for alias in _ALIAS_MAP.keys():
+            if alias in lower and ("open" in lower or "launch" in lower or "start" in lower or lower.strip() == alias):
+                return [Intent(action=Action.OPEN_APP, target=alias, raw_text=raw)]
+
+        # ─── Pattern 7: Direct App Close ───────────────────────────────────
+        if "close" in lower or "exit" in lower or "quit" in lower or "kill" in lower:
+            for alias in _ALIAS_MAP.keys():
+                if alias in lower:
+                    return [Intent(action=Action.CLOSE_APP, target=alias, raw_text=raw)]
+            return [Intent(action=Action.CLOSE_APP, target="", raw_text=raw)]
+
+        # ─── Fallback: Google Search whatever the user said ────────────────
+        encoded = urllib.parse.quote_plus(raw)
+        search_url = f"https://www.google.com/search?q={encoded}"
+        return [
+            Intent(action=Action.OPEN_APP, target="chrome", raw_text=raw),
+            Intent(action=Action.NAVIGATE, target=search_url, parameters={"url": search_url, "query": raw}, raw_text=raw),
+        ]

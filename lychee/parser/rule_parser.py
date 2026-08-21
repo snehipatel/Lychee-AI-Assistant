@@ -135,7 +135,10 @@ class RuleParser:
         m = re.match(r"^(?:open|launch|start|run|open\s+up|start\s+up|please\s+open)\s+(.+)$", lower)
         if m:
             target = m.group(1).strip()
-            return Intent(action=Action.OPEN_APP, target=target, raw_text=raw)
+            # If target looks like a complex goal (contains 'youtube', 'google', 'video', or ' on '), don't treat as single app
+            complex_markers = ("youtube", "google", "video", " on ", " about ", " for ", " of ", " song ", " music ")
+            if not any(marker in target for marker in complex_markers):
+                return Intent(action=Action.OPEN_APP, target=target, raw_text=raw)
 
         # ─── 7. Standalone App Name (Default to OPEN_APP) ───────────────────
         # If user simply says 'notepad', 'calculator', 'chrome', 'vscode', etc.
