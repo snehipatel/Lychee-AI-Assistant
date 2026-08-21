@@ -100,6 +100,14 @@ def _print_banner(mode: str) -> None:
 
 # ─── Voice Mode ──────────────────────────────────────────────────────────────
 
+# Words that should terminate the program when spoken
+_QUIT_WORDS = frozenset({
+    "quit", "exit", "bye", "goodbye", "bye bye", "bye-bye",
+    "stop listening", "shutdown", "shut down", "terminate",
+    "close lychee", "quit lychee", "exit lychee",
+})
+
+
 def _run_voice_mode(
     pipeline: Pipeline,
     overlay: FloatingWidget | None = None,
@@ -107,10 +115,18 @@ def _run_voice_mode(
     """Run with high-accuracy Natural Language SpeechEngine."""
     engine = SpeechEngine()
     exec_lock = threading.Lock()
+    stop_event = threading.Event()
 
     def on_command(text: str) -> None:
         """Called when user finishes speaking a sentence."""
         if not text:
+            return
+
+        # Check for quit words BEFORE sending through pipeline
+        if text.strip().lower() in _QUIT_WORDS:
+            print(f"\n  🎤 Heard: {text!r}")
+            print("\n  👋 Goodbye!")
+            stop_event.set()
             return
 
         with exec_lock:
@@ -119,22 +135,29 @@ def _run_voice_mode(
             for r in results:
                 status = "✓" if r.get("success", False) else "✗"
                 print(f"  {status} {r.get('message', '')} ({r.get('duration_ms', 0):.0f}ms)")
+
+                # Check if the pipeline returned a quit intent result
+                if r.get("action") == "close_app" and r.get("target") == "lychee":
+                    stop_event.set()
+                    return
+
             print("\n  🎤 Listening...", flush=True)
 
     engine.on_command = on_command
 
     try:
         engine.start()
-        print("  🎤 Listening... (say 'quit' or 'exit' to stop)")
+        print("  🎤 Listening... (say 'quit', 'exit', or 'bye' to stop)")
         print("  💡 Try: 'start video of one shot OOPs using java on youtube'")
         print("  💡 Try: 'search for latest AI news on google and open notepad'")
         print("  💡 Try: 'open notepad', 'close notepad', 'open calculator'")
         print()
 
-        while engine.is_running:
+        # Wait for stop signal from voice command OR keyboard interrupt
+        while engine.is_running and not stop_event.is_set():
             try:
-                raw = input("")
-                if raw.strip().lower() in ("quit", "exit", "q"):
+                # Check for typed quit commands too (non-blocking wait)
+                if stop_event.wait(timeout=0.5):
                     break
             except (EOFError, KeyboardInterrupt):
                 break
@@ -146,7 +169,8 @@ def _run_voice_mode(
         return
     finally:
         engine.stop()
-        print("\n  Goodbye!")
+        if not stop_event.is_set():
+            print("\n  Goodbye!")
 
 
 # ─── Text Mode ───────────────────────────────────────────────────────────────
