@@ -164,11 +164,11 @@ class RuleParser:
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "fullscreen"}, raw_text=raw)
 
         # Play / Resume: 'play', 'resume', 'play video', 'play the video', 'play current video', 'play this video', 'start playing', 'unpause'
-        if re.match(r"^(?:play|resume|unpause|start\s+playing)(?:\s+(?:the|this|current|my)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
+        if re.match(r"^(?:play|resume|unpause|start\s+playing|continue\s+playing)(?:\s+(?:the|this|current|my|it)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
 
         # Pause / Stop: 'pause', 'stop', 'pause video', 'pause the video', 'pause current video', 'pause this video', 'stop playing', 'freeze'
-        if re.match(r"^(?:pause|stop|freeze|stop\s+playing)(?:\s+(?:the|this|current|my)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
+        if re.match(r"^(?:pause|stop|freeze|stop\s+playing|hold)(?:\s+(?:the|this|current|my|it)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
 
         # Toggle playback: 'play pause', 'toggle playback', 'play/pause'
@@ -176,22 +176,28 @@ class RuleParser:
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
 
         # Mute / Unmute: 'mute', 'unmute', 'mute video', 'mute the video', 'mute it', 'unmute it', 'sound off', 'sound on'
-        if re.match(r"^(?:mute|unmute|sound\s+off|sound\s+on|turn\s+(?:off|on)\s+sound)(?:\s+(?:the|this|current|it)?\s*(?:video|audio|sound)?)?$", lower):
+        if re.match(r"^(?:mute|unmute|sound\s+off|sound\s+on|turn\s+(?:off|on)\s+(?:the\s+)?sound)(?:\s+(?:the|this|current|it)?\s*(?:video|audio|sound)?)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "mute"}, raw_text=raw)
 
         # Volume: 'volume up', 'volume down', 'increase volume', 'decrease volume', 'louder', 'softer'
-        if re.search(r"\b(?:volume\s+up|increase\s+volume|louder)\b", lower):
+        if re.search(r"\b(?:volume\s+up|increase\s+volume|louder|turn\s+(?:it\s+)?up)\b", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_up"}, raw_text=raw)
-        if re.search(r"\b(?:volume\s+down|decrease\s+volume|lower\s+volume|softer)\b", lower):
+        if re.search(r"\b(?:volume\s+down|decrease\s+volume|lower\s+volume|softer|turn\s+(?:it\s+)?down)\b", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_down"}, raw_text=raw)
 
         # Seek: 'restart', 'restart video', 'replay', 'start over', 'forward', 'skip', 'rewind', 'back'
         if re.match(r"^(?:restart|replay|start\s+over)(?:\s+(?:the|this|current)?\s*video)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "restart"}, raw_text=raw)
-        if re.match(r"^(?:forward|fast\s+forward|skip\s+forward|skip)$", lower):
+        if re.match(r"^(?:forward|fast\s+forward|skip\s+forward|skip|next)$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "forward"}, raw_text=raw)
-        if re.match(r"^(?:rewind|backward|skip\s+back|back\s+10\s+seconds?)$", lower):
+        if re.match(r"^(?:rewind|backward|skip\s+back|back\s+10\s+seconds?|previous)$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "rewind"}, raw_text=raw)
+
+        # Browser navigation: 'go back', 'go forward', 'back page', 'forward page'
+        if re.match(r"^(?:go\s+back|back\s+page|navigate\s+back|previous\s+page)$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_back"}, raw_text=raw)
+        if re.match(r"^(?:go\s+forward|forward\s+page|navigate\s+forward|next\s+page)$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_forward"}, raw_text=raw)
 
         # ─── 6. Window Management (Minimize / Maximize) ────────────────────
         m = re.match(r"^(?:minimize|min)(?:\s+(?:the\s+)?(.+))?$", lower)
@@ -238,8 +244,10 @@ class RuleParser:
             url = self._format_url(url_match.group(1).strip())
             return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, raw_text=raw)
 
-        # ─── 9. Typing / Writing Text ─────────────────────────────────────
-        m = re.match(r"^(?:type|write|enter|input|say)\s+(.+)$", lower)
+        # ─── 9. Typing / Writing / Dictation ─────────────────────────────────
+        # Handles: 'type hello', 'write hello', 'dictate hello world',
+        # Google STT often hears 'write' as 'right' so we accept both.
+        m = re.match(r"^(?:type|write|right|enter|input|say|dictate|take\s+(?:a\s+)?note)\s+(.+)$", lower)
         if m:
             text_to_type = m.group(1).strip()
             return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, raw_text=raw)

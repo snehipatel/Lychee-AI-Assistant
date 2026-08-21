@@ -454,23 +454,56 @@ class UIAExecutor:
         return "Closed active tab"
 
     def media_control(self, intent: Intent) -> str:
-        """Control media playback (play/pause, fullscreen, mute, volume, seek)."""
+        """Control media playback (play/pause, fullscreen, mute, volume, seek).
+
+        Uses a robust browser-finding strategy that works even when Chrome
+        was not launched by Lychee:
+        1. Try tracked app connection (_get_app_connection_any_browser)
+        2. Fall back to Desktop find_elements scanning for browser title text
+        """
         # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         cmd = intent.parameters.get("command", "play_pause").lower()
+        browser_focused = False
 
+        # Strategy 1: tracked connection
         try:
             app = self._get_app_connection_any_browser()
             window = app.top_window()
             window.set_focus()
-            time.sleep(0.15)
-
-            # Blur address bar / dismiss popups without clicking on the video
-            send_keys("{ESC}")
-            time.sleep(0.1)
+            browser_focused = True
         except Exception:
             pass
+
+        # Strategy 2: Desktop scan for any Chrome / Edge / Firefox window
+        if not browser_focused:
+            try:
+                hits = find_elements(
+                    title_re=".*(?:Chrome|Edge|Firefox|Opera|Brave).*",
+                    backend="uia",
+                    visible_only=True,
+                )
+                if hits:
+                    best = max(hits, key=lambda e: len(e.name or ""))
+                    app = Application(backend="uia").connect(
+                        process=best.process_id
+                    )
+                    window = app.top_window()
+                    window.set_focus()
+                    browser_focused = True
+                    # Cache for next time
+                    self._apps["chrome"] = app
+            except Exception:
+                pass
+
+        if not browser_focused:
+            return "No browser window found — open a browser first."
+
+        time.sleep(0.15)
+        # Blur address bar / dismiss popups without clicking on the video
+        send_keys("{ESC}")
+        time.sleep(0.1)
 
         if cmd in ("fullscreen", "full screen", "maximize", "theatre mode", "theater mode"):
             send_keys("f")
@@ -493,8 +526,14 @@ class UIAExecutor:
         elif cmd == "rewind":
             send_keys("j")
             return "Skipped backward 10s"
+        elif cmd == "browser_back":
+            send_keys("%{LEFT}")
+            return "Navigated back"
+        elif cmd == "browser_forward":
+            send_keys("%{RIGHT}")
+            return "Navigated forward"
         else:
-            # YouTube universal play/pause shortcut is 'k' or Space
+            # YouTube universal play/pause shortcut is 'k'
             send_keys("k")
             return "Toggled media playback"
 
