@@ -1,4 +1,4 @@
-"""Tests for RuleParser — compound splitting and intent matching."""
+"""Tests for RuleParser — compound splitting, canonical verb dictionaries, fuzzy matching, and confidence scoring."""
 
 # pyrefly: ignore [missing-import]
 import pytest
@@ -20,15 +20,44 @@ class TestRuleParser:
         assert len(intents) == 1
         assert intents[0].action == Action.OPEN_APP
         assert intents[0].target == "notepad"
+        assert intents[0].confidence == 1.0
 
     def test_open_app_synonyms(self, parser):
         for cmd in ("launch chrome", "start calculator", "run paint", "open up edge"):
             intents = parser.parse(cmd)
             assert len(intents) == 1
             assert intents[0].action == Action.OPEN_APP
+            assert intents[0].confidence == 1.0
+
+    def test_canonical_verb_synonyms(self, parser):
+        # Semantic verbs mapping to OPEN_APP without needing LLM
+        for cmd, expected_target in (
+            ("pull up chrome", "chrome"),
+            ("fire up notepad", "notepad"),
+            ("bring up vscode", "vscode"),
+            ("pop open calculator", "calculator"),
+        ):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.OPEN_APP, f"Failed for {cmd}"
+            assert intents[0].target == expected_target, f"Failed for {cmd}"
+            assert intents[0].confidence >= 0.90, f"Failed for {cmd}"
+
+    def test_fuzzy_app_and_verb_matching(self, parser):
+        # Misspelling in verb or app name with string similarity score
+        intents = parser.parse("pull up chorme")
+        assert len(intents) == 1
+        assert intents[0].action == Action.OPEN_APP
+        assert intents[0].target == "chrome"
+        assert 0.80 <= intents[0].confidence < 1.0
+
+        intents = parser.parse("fire up notepadd")
+        assert len(intents) == 1
+        assert intents[0].action == Action.OPEN_APP
+        assert intents[0].target == "notepad"
+        assert 0.80 <= intents[0].confidence < 1.0
 
     def test_standalone_app_name(self, parser):
-        # Simply saying 'notepad' or 'calculator' should default to opening it
         intents = parser.parse("notepad")
         assert len(intents) == 1
         assert intents[0].action == Action.OPEN_APP
@@ -47,7 +76,6 @@ class TestRuleParser:
             assert intents[0].action == Action.CLOSE_APP
 
     def test_close_app_target_first(self, parser):
-        # 'notepad close'
         intents = parser.parse("notepad close")
         assert len(intents) == 1
         assert intents[0].action == Action.CLOSE_APP

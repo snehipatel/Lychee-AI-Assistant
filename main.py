@@ -75,7 +75,7 @@ def main() -> None:
         except Exception as e:
             logger.warning("Could not launch floating widget: %s", e)
 
-    pipeline = Pipeline(parser=parser, executor=executor, overlay=overlay)
+    pipeline = Pipeline(parser=parser, executor=executor, overlay=overlay, session_id=SESSION_ID)
 
     try:
         if mode == "voice":

@@ -1,12 +1,22 @@
-"""Rule-based Intent Parser with Compound Command Splitting and Interactive Controls.
+"""Rule-based Intent Parser with Canonical Verb Dictionaries, Fuzzy Matching, and Confidence Scoring.
 
 Transforms natural language input (spoken or typed) into one or more structured
-Intent objects. Handles compound sentences, scrolling, link/video selection by index,
-tab management, media controls, and direct application operations.
+Intent objects with calibrated confidence scores (0.0 to 1.0).
+
+Features:
+- Canonical Verb Synonym Dictionaries ('pull up', 'fire up', 'bring up', 'spin up' -> OPEN_APP).
+- Fuzzy verb & target matching using string similarity scoring.
+- Calibrated confidence scoring:
+    - 1.0: Exact regex / exact canonical dictionary match.
+    - 0.80 - 0.95: High-confidence fuzzy verb / app match.
+    - 0.65 - 0.79: Soft fuzzy match.
+    - 0.0: Unrecognized / UNKNOWN.
+- Compound sequence command splitting ('and', 'then', ';', ',').
 """
 
 from __future__ import annotations
 
+import difflib
 import re
 from typing import Any
 
@@ -27,15 +37,46 @@ ORDINAL_MAP = {
     "tenth": 10, "10th": 10, "ten": 10,
 }
 
+# ─── Canonical Action Verb Dictionaries ────────────────────────────────────────
+
+_OPEN_VERBS = frozenset({
+    "open", "launch", "start", "pull up", "fire up", "bring up", "pop open",
+    "spin up", "load", "run", "open up", "start up", "please open", "show me", "bring",
+})
+
+_CLOSE_VERBS = frozenset({
+    "close", "quit", "exit", "kill", "terminate", "shut down", "shut",
+    "dismiss", "hide", "stop", "close down",
+})
+
+_TYPE_VERBS = frozenset({
+    "type", "write", "right", "enter", "input", "say", "dictate",
+    "take note", "take a note", "put down", "type in", "write down",
+})
+
+_NAVIGATE_VERBS = frozenset({
+    "go to", "goto", "navigate to", "navigate", "visit", "browse to", "browse", "head to",
+})
+
+_SEARCH_VERBS = frozenset({
+    "search for", "search", "google search", "google", "find", "look up", "query",
+})
+
 
 class RuleParser:
-    """Parses text into an ordered list of Intent objects."""
+    """Parses text into an ordered list of Intent objects with calibrated confidence scores."""
 
     def __init__(self) -> None:
         self._known_app_aliases = set(_ALIAS_MAP.keys())
+        # Sort multi-word verbs by length descending to match longest phrase first
+        self._sorted_open_verbs = sorted(_OPEN_VERBS, key=len, reverse=True)
+        self._sorted_close_verbs = sorted(_CLOSE_VERBS, key=len, reverse=True)
+        self._sorted_type_verbs = sorted(_TYPE_VERBS, key=len, reverse=True)
+        self._sorted_nav_verbs = sorted(_NAVIGATE_VERBS, key=len, reverse=True)
+        self._sorted_search_verbs = sorted(_SEARCH_VERBS, key=len, reverse=True)
 
     def parse(self, text: str) -> list[Intent]:
-        """Parse natural language command into a sequence of Intents.
+        """Parse natural language command into a sequence of Intents with confidence scores.
 
         Args:
             text: Raw input string from voice STT or text prompt.
@@ -72,64 +113,56 @@ class RuleParser:
         return fragments if fragments else [text]
 
     def _parse_single_command(self, raw: str) -> Intent | None:
-        """Match a single command fragment against rule patterns."""
+        """Match a single command fragment against rule patterns, canonical dictionaries, and fuzzy matching."""
         s = raw.strip()
         lower = s.lower()
 
-        # ─── 1. System / Control commands ─────────────────────────────────
-        if lower in ("quit", "exit", "stop listening", "goodbye", "bye", "shutdown"):
-            return Intent(action=Action.CLOSE_APP, target="lychee", raw_text=raw)
+        # ─── 1. System / Lifecycle Commands ───────────────────────────────
+        if lower in ("quit", "exit", "stop listening", "goodbye", "bye", "bye bye", "shutdown", "terminate"):
+            return Intent(action=Action.CLOSE_APP, target="lychee", confidence=1.0, raw_text=raw)
 
         if lower in ("help", "show help", "what can you do", "commands"):
-            return Intent(action=Action.UNKNOWN, target="help", raw_text=raw)
+            return Intent(action=Action.UNKNOWN, target="help", confidence=1.0, raw_text=raw)
 
         if re.match(r"^(?:save|save\s+file|save\s+document|save\s+it|ctrl\s+s)$", lower):
-            return Intent(action=Action.SAVE, raw_text=raw)
+            return Intent(action=Action.SAVE, confidence=1.0, raw_text=raw)
 
         # ─── 2. Interactive Navigation: Scrolling ─────────────────────────
-        # 'scroll the page', 'scroll down', 'scroll up', 'scroll 2 times'
         if re.match(r"^(?:scroll\s+(?:the\s+)?page\s+up|scroll\s+up|page\s+up)$", lower):
-            return Intent(action=Action.SCROLL, parameters={"direction": "up", "amount": 1}, raw_text=raw)
+            return Intent(action=Action.SCROLL, parameters={"direction": "up", "amount": 1}, confidence=1.0, raw_text=raw)
 
         m = re.match(r"^(?:scroll\s+(?:the\s+)?page(?:\s+down)?|scroll\s+down|scroll)(?:\s+(\d+)\s+times?)?$", lower)
         if m:
             amount = int(m.group(1)) if m.group(1) else 1
-            return Intent(action=Action.SCROLL, parameters={"direction": "down", "amount": amount}, raw_text=raw)
+            return Intent(action=Action.SCROLL, parameters={"direction": "down", "amount": amount}, confidence=1.0, raw_text=raw)
 
         # ─── 3. Interactive Navigation: Result Selection by Index ──────────
-        # e.g., 'play the 2nd video on the screen', 'play video 2', 'click on the 1st link',
-        #       'open second result', 'play first video', 'the second video on the screen'
-
-        # Case A: Named video/link (e.g. 'play the video named Java tutorial for beginners')
         named_match = re.match(
             r"^(?:play|click|open|select|watch)\s+(?:the\s+)?(?:video|link|result|song)?\s*(?:named|titled|called)\s+(.+)$",
             lower
         )
         if named_match:
             video_name = named_match.group(1).strip()
-            # If user asks for a specific named video on the current screen, search and load it
             encoded_name = video_name.replace(" ", "+")
             yt_url = f"https://www.youtube.com/results?search_query={encoded_name}"
             return Intent(
                 action=Action.NAVIGATE,
                 target=yt_url,
                 parameters={"url": yt_url, "query": video_name, "auto_play": True},
+                confidence=1.0,
                 raw_text=raw
             )
 
-        # Case B: Index/Ordinal Selection (e.g. 'play the second video on the screen', 'video 2', 'click 1st link')
         select_match = re.search(
             r"(?:play|click|open|select|watch|choose)?(?:\s+(?:on|to))?(?:\s+the)?\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(video|link|result|song|one|item)(?:\s+(?:on|from|in)\s+(?:the\s+)?(?:screen|page|list|youtube))?",
             lower
         )
         if not select_match:
-            # e.g., 'play video 2', 'video number 3 on screen'
             select_match = re.search(
                 r"(?:play|click|open|select|watch|choose)?\s*(?:the\s+)?(video|link|result|song|item)\s+(?:number\s+|#\s*)?(\d+|first|second|third|fourth|fifth|one|two|three|four|five)(?:\s+(?:on|from|in)\s+(?:the\s+)?(?:screen|page|list|youtube))?",
                 lower
             )
             if select_match:
-                # Groups swapped: group 1 is target_type, group 2 is ordinal_str
                 target_type = select_match.group(1) or "video"
                 ordinal_str = select_match.group(2)
             else:
@@ -147,94 +180,94 @@ class RuleParser:
                     idx = int(digits[0])
 
             if idx:
-                return Intent(action=Action.SELECT_RESULT, parameters={"index": idx, "target_type": target_type}, raw_text=raw)
+                return Intent(action=Action.SELECT_RESULT, parameters={"index": idx, "target_type": target_type}, confidence=1.0, raw_text=raw)
 
         # ─── 4. Interactive Browser Tab Management ────────────────────────
-        # 'open new tab in current window', 'open new tab', 'new tab'
         if re.match(r"^(?:open\s+(?:a\s+)?new\s+tab(?:\s+in\s+current\s+window)?|new\s+tab)$", lower):
-            return Intent(action=Action.NEW_TAB, raw_text=raw)
+            return Intent(action=Action.NEW_TAB, confidence=1.0, raw_text=raw)
 
-        # 'close tab', 'close this tab'
         if re.match(r"^(?:close\s+(?:this\s+)?tab|close\s+tab)$", lower):
-            return Intent(action=Action.CLOSE_TAB, raw_text=raw)
+            return Intent(action=Action.CLOSE_TAB, confidence=1.0, raw_text=raw)
 
         # ─── 5. Media Playback Controls ───────────────────────────────────
-        # Fullscreen: 'fullscreen', 'full screen', 'make it fullscreen', 'go fullscreen', 'enter fullscreen', 'toggle fullscreen', 'exit fullscreen'
         if re.search(r"\b(?:full\s*screen|theater\s+mode|theatre\s+mode)\b", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "fullscreen"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "fullscreen"}, confidence=1.0, raw_text=raw)
 
-        # Play / Resume: 'play', 'resume', 'play video', 'play the video', 'play current video', 'play this video', 'start playing', 'unpause'
         if re.match(r"^(?:play|resume|unpause|start\s+playing|continue\s+playing)(?:\s+(?:the|this|current|my|it)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, confidence=1.0, raw_text=raw)
 
-        # Pause / Stop: 'pause', 'stop', 'pause video', 'pause the video', 'pause current video', 'pause this video', 'stop playing', 'freeze'
         if re.match(r"^(?:pause|stop|freeze|stop\s+playing|hold)(?:\s+(?:the|this|current|my|it)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, confidence=1.0, raw_text=raw)
 
-        # Toggle playback: 'play pause', 'toggle playback', 'play/pause'
         if lower in ("play pause", "toggle playback", "play/pause"):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, confidence=1.0, raw_text=raw)
 
-        # Mute / Unmute: 'mute', 'unmute', 'mute video', 'mute the video', 'mute it', 'unmute it', 'sound off', 'sound on'
         if re.match(r"^(?:mute|unmute|sound\s+off|sound\s+on|turn\s+(?:off|on)\s+(?:the\s+)?sound)(?:\s+(?:the|this|current|it)?\s*(?:video|audio|sound)?)?$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "mute"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "mute"}, confidence=1.0, raw_text=raw)
 
-        # Volume: 'volume up', 'volume down', 'increase volume', 'decrease volume', 'louder', 'softer'
         if re.search(r"\b(?:volume\s+up|increase\s+volume|louder|turn\s+(?:it\s+)?up)\b", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_up"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_up"}, confidence=1.0, raw_text=raw)
         if re.search(r"\b(?:volume\s+down|decrease\s+volume|lower\s+volume|softer|turn\s+(?:it\s+)?down)\b", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_down"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_down"}, confidence=1.0, raw_text=raw)
 
-        # Seek: 'restart', 'restart video', 'replay', 'start over', 'forward', 'skip', 'rewind', 'back'
         if re.match(r"^(?:restart|replay|start\s+over)(?:\s+(?:the|this|current)?\s*video)?$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "restart"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "restart"}, confidence=1.0, raw_text=raw)
         if re.match(r"^(?:forward|fast\s+forward|skip\s+forward|skip|next)$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "forward"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "forward"}, confidence=1.0, raw_text=raw)
         if re.match(r"^(?:rewind|backward|skip\s+back|back\s+10\s+seconds?|previous)$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "rewind"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "rewind"}, confidence=1.0, raw_text=raw)
 
-        # Browser navigation: 'go back', 'go forward', 'back page', 'forward page'
         if re.match(r"^(?:go\s+back|back\s+page|navigate\s+back|previous\s+page)$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_back"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_back"}, confidence=1.0, raw_text=raw)
         if re.match(r"^(?:go\s+forward|forward\s+page|navigate\s+forward|next\s+page)$", lower):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_forward"}, raw_text=raw)
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "browser_forward"}, confidence=1.0, raw_text=raw)
 
         # ─── 6. Window Management (Minimize / Maximize) ────────────────────
         m = re.match(r"^(?:minimize|min)(?:\s+(?:the\s+)?(.+))?$", lower)
         if m:
             target = m.group(1) or ""
-            return Intent(action=Action.MINIMIZE, target=target.strip(), raw_text=raw)
+            return Intent(action=Action.MINIMIZE, target=target.strip(), confidence=1.0, raw_text=raw)
 
         m = re.match(r"^(?:maximize|max)(?:\s+(?:the\s+)?(.+))?$", lower)
         if m:
             target = m.group(1) or ""
-            return Intent(action=Action.MAXIMIZE, target=target.strip(), raw_text=raw)
+            return Intent(action=Action.MAXIMIZE, target=target.strip(), confidence=1.0, raw_text=raw)
 
-        # ─── 7. Close App Patterns ─────────────────────────────────────────
-        m = re.match(
-            r"^(?:close|quit|exit|kill|terminate|shut\s*down|shut|stop)(?:\s+(?:the\s+)?(.+))?$",
-            lower
-        )
-        if m:
-            target = m.group(1) or ""
-            return Intent(action=Action.CLOSE_APP, target=target.strip(), raw_text=raw)
+        # ─── 7. Semantic & Fuzzy Verb: Open App Patterns ───────────────────
+        # Matches: 'open chrome', 'pull up chrome', 'fire up notepad', 'bring up vscode', 'pop open calc'
+        open_intent = self._match_verb_target(lower, raw, self._sorted_open_verbs, Action.OPEN_APP)
+        if open_intent:
+            return open_intent
 
-        m = re.match(r"^(.+)\s+(?:close|quit|exit|kill)$", lower)
-        if m:
-            target = m.group(1).strip()
-            return Intent(action=Action.CLOSE_APP, target=target, raw_text=raw)
+        # ─── 8. Semantic & Fuzzy Verb: Close App Patterns ──────────────────
+        # Matches: 'close notepad', 'kill chrome', 'shut down vs code', 'notepad close'
+        if lower.endswith(" close") or lower.endswith(" quit") or lower.endswith(" exit") or lower.endswith(" kill"):
+            target = re.sub(r"\s+(?:close|quit|exit|kill)$", "", lower).strip()
+            resolved_target, conf = self._resolve_target_app(target)
+            if resolved_target:
+                return Intent(action=Action.CLOSE_APP, target=resolved_target, confidence=conf, raw_text=raw)
 
-        # ─── 8. Navigation & Search ───────────────────────────────────────
-        m = re.match(r"^(?:go\s+to|goto|navigate\s+to|navigate|visit|browse\s+to)\s+(.+)$", lower)
-        if m:
-            url = self._format_url(m.group(1).strip())
-            return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, raw_text=raw)
+        close_intent = self._match_verb_target(lower, raw, self._sorted_close_verbs, Action.CLOSE_APP)
+        if close_intent:
+            return close_intent
 
-        m = re.match(r"^(?:search\s+for|search|google\s+search|google|find)\s+(.+)$", lower)
-        if m:
-            query = m.group(1).strip()
-            url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
-            return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url, "query": query}, raw_text=raw)
+        # ─── 9. Semantic & Fuzzy Verb: Typing / Dictation ─────────────────
+        for verb in self._sorted_type_verbs:
+            if lower.startswith(verb + " "):
+                text_to_type = raw[len(verb):].strip()
+                return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, confidence=1.0, raw_text=raw)
+
+        # ─── 10. Navigation & Search ──────────────────────────────────────
+        for verb in self._sorted_nav_verbs:
+            if lower.startswith(verb + " "):
+                target_url = self._format_url(raw[len(verb):].strip())
+                return Intent(action=Action.NAVIGATE, target=target_url, parameters={"url": target_url}, confidence=1.0, raw_text=raw)
+
+        for verb in self._sorted_search_verbs:
+            if lower.startswith(verb + " "):
+                query = raw[len(verb):].strip()
+                url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
+                return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url, "query": query}, confidence=1.0, raw_text=raw)
 
         url_match = re.match(
             r"^(?:open\s+)?(https?://\S+|www\.\S+|[\w-]+\.(?:com|org|net|io|edu|gov|co|in|ai)(?:/\S*)?)$",
@@ -242,31 +275,96 @@ class RuleParser:
         )
         if url_match:
             url = self._format_url(url_match.group(1).strip())
-            return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, raw_text=raw)
-
-        # ─── 9. Typing / Writing / Dictation ─────────────────────────────────
-        # Handles: 'type hello', 'write hello', 'dictate hello world',
-        # Google STT often hears 'write' as 'right' so we accept both.
-        m = re.match(r"^(?:type|write|right|enter|input|say|dictate|take\s+(?:a\s+)?note)\s+(.+)$", lower)
-        if m:
-            text_to_type = m.group(1).strip()
-            return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, raw_text=raw)
-
-        # ─── 10. Open App Patterns ─────────────────────────────────────────
-        m = re.match(r"^(?:open|launch|start|run|open\s+up|start\s+up|please\s+open)\s+(.+)$", lower)
-        if m:
-            target = m.group(1).strip()
-            complex_markers = ("youtube", "google", "video", " on ", " about ", " for ", " of ", " song ", " music ")
-            if not any(marker in target for marker in complex_markers):
-                return Intent(action=Action.OPEN_APP, target=target, raw_text=raw)
+            return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, confidence=1.0, raw_text=raw)
 
         # ─── 11. Standalone App Name ──────────────────────────────────────
-        cleaned_target = lower.strip()
-        if cleaned_target in self._known_app_aliases:
-            return Intent(action=Action.OPEN_APP, target=cleaned_target, raw_text=raw)
+        resolved_app, conf = self._resolve_target_app(lower.strip())
+        if resolved_app and conf >= 0.80:
+            return Intent(action=Action.OPEN_APP, target=resolved_app, confidence=conf, raw_text=raw)
 
         # ─── 12. Fallback / Unrecognized ──────────────────────────────────
-        return Intent(action=Action.UNKNOWN, target=raw, raw_text=raw)
+        return Intent(action=Action.UNKNOWN, target=raw, confidence=0.0, raw_text=raw)
+
+    def _match_verb_target(
+        self,
+        lower: str,
+        raw: str,
+        sorted_verbs: list[str],
+        action: Action,
+    ) -> Intent | None:
+        """Extract canonical or fuzzy verb + target and calculate combined confidence."""
+        # 1. Exact verb prefix match
+        for verb in sorted_verbs:
+            if lower.startswith(verb + " ") or lower == verb:
+                target_str = lower[len(verb):].strip()
+                if not target_str and action == Action.CLOSE_APP:
+                    return Intent(action=Action.CLOSE_APP, target="", confidence=1.0, raw_text=raw)
+
+                # Skip complex query markers (e.g. 'open youtube and search video of java') -> send to planner
+                complex_markers = ("youtube", "google", "video", " on ", " about ", " for ", " of ", " song ", " music ")
+                if any(marker in target_str for marker in complex_markers):
+                    return None
+
+                resolved_target, target_conf = self._resolve_target_app(target_str)
+                if resolved_target:
+                    return Intent(
+                        action=action,
+                        target=resolved_target,
+                        confidence=round(1.0 * target_conf, 2),
+                        raw_text=raw,
+                    )
+                elif target_str:
+                    # Allow unknown raw app name with slightly lower confidence
+                    return Intent(
+                        action=action,
+                        target=target_str,
+                        confidence=0.75,
+                        raw_text=raw,
+                    )
+
+        # 2. Fuzzy verb prefix match (handles typos in verbs like 'opne', 'lanch', 'pul up', 'fireup')
+        words = lower.split()
+        if len(words) >= 2:
+            leading_phrase = words[0]
+            for verb in sorted_verbs:
+                sim = difflib.SequenceMatcher(None, leading_phrase, verb).ratio()
+                if sim >= 0.82:
+                    target_str = " ".join(words[1:])
+                    resolved_target, target_conf = self._resolve_target_app(target_str)
+                    if resolved_target:
+                        conf = round(sim * target_conf, 2)
+                        return Intent(
+                            action=action,
+                            target=resolved_target,
+                            confidence=conf,
+                            raw_text=raw,
+                        )
+
+        return None
+
+    def _resolve_target_app(self, raw_app: str) -> tuple[str | None, float]:
+        """Resolve app name using exact lookup, phonetic alias, or fuzzy string similarity.
+
+        Returns:
+            (canonical_target_name, confidence_score)
+        """
+        cleaned = raw_app.strip().lower()
+        if not cleaned:
+            return None, 0.0
+
+        # Exact alias match
+        if cleaned in self._known_app_aliases:
+            return cleaned, 1.0
+
+        # Fuzzy string similarity matching
+        matches = difflib.get_close_matches(cleaned, self._known_app_aliases, n=1, cutoff=0.70)
+        if matches:
+            best_match = matches[0]
+            sim = difflib.SequenceMatcher(None, cleaned, best_match).ratio()
+            confidence = round(0.70 + (0.25 * sim), 2)
+            return best_match, confidence
+
+        return None, 0.0
 
     @staticmethod
     def _format_url(url_str: str) -> str:
