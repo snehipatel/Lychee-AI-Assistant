@@ -159,38 +159,38 @@ class RuleParser:
             return Intent(action=Action.CLOSE_TAB, raw_text=raw)
 
         # ─── 5. Media Playback Controls ───────────────────────────────────
-        # 'play', 'pause', 'resume', 'stop', 'fullscreen', 'mute', 'unmute', etc.
-        if lower in (
-            "play", "pause", "resume", "stop", "play video", "pause video",
-            "resume video", "stop video", "toggle playback", "play pause"
-        ):
-            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
-
-        if lower in (
-            "fullscreen", "full screen", "toggle fullscreen", "exit fullscreen",
-            "theater mode", "theatre mode", "maximize video"
-        ):
+        # Fullscreen: 'fullscreen', 'full screen', 'make it fullscreen', 'go fullscreen', 'enter fullscreen', 'toggle fullscreen', 'exit fullscreen'
+        if re.search(r"\b(?:full\s*screen|theater\s+mode|theatre\s+mode)\b", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "fullscreen"}, raw_text=raw)
 
-        if lower in (
-            "mute", "unmute", "mute video", "unmute video",
-            "sound off", "sound on", "toggle sound", "toggle audio"
-        ):
+        # Play / Resume: 'play', 'resume', 'play video', 'play the video', 'play current video', 'play this video', 'start playing', 'unpause'
+        if re.match(r"^(?:play|resume|unpause|start\s+playing)(?:\s+(?:the|this|current|my)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+
+        # Pause / Stop: 'pause', 'stop', 'pause video', 'pause the video', 'pause current video', 'pause this video', 'stop playing', 'freeze'
+        if re.match(r"^(?:pause|stop|freeze|stop\s+playing)(?:\s+(?:the|this|current|my)?\s*(?:video|song|track|media|audio|playback)?)?$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+
+        # Toggle playback: 'play pause', 'toggle playback', 'play/pause'
+        if lower in ("play pause", "toggle playback", "play/pause"):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+
+        # Mute / Unmute: 'mute', 'unmute', 'mute video', 'mute the video', 'mute it', 'unmute it', 'sound off', 'sound on'
+        if re.match(r"^(?:mute|unmute|sound\s+off|sound\s+on|turn\s+(?:off|on)\s+sound)(?:\s+(?:the|this|current|it)?\s*(?:video|audio|sound)?)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "mute"}, raw_text=raw)
 
-        if lower in ("volume up", "louder", "increase volume"):
+        # Volume: 'volume up', 'volume down', 'increase volume', 'decrease volume', 'louder', 'softer'
+        if re.search(r"\b(?:volume\s+up|increase\s+volume|louder)\b", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_up"}, raw_text=raw)
-
-        if lower in ("volume down", "softer", "decrease volume", "lower volume"):
+        if re.search(r"\b(?:volume\s+down|decrease\s+volume|lower\s+volume|softer)\b", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "volume_down"}, raw_text=raw)
 
-        if lower in ("restart video", "replay", "start over", "beginning"):
+        # Seek: 'restart', 'restart video', 'replay', 'start over', 'forward', 'skip', 'rewind', 'back'
+        if re.match(r"^(?:restart|replay|start\s+over)(?:\s+(?:the|this|current)?\s*video)?$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "restart"}, raw_text=raw)
-
-        if lower in ("forward", "fast forward", "skip forward", "skip"):
+        if re.match(r"^(?:forward|fast\s+forward|skip\s+forward|skip)$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "forward"}, raw_text=raw)
-
-        if lower in ("rewind", "backward", "back 10 seconds", "skip back"):
+        if re.match(r"^(?:rewind|backward|skip\s+back|back\s+10\s+seconds?)$", lower):
             return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "rewind"}, raw_text=raw)
 
         # ─── 6. Window Management (Minimize / Maximize) ────────────────────

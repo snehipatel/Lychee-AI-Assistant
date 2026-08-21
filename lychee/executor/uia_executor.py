@@ -457,8 +457,6 @@ class UIAExecutor:
         """Control media playback (play/pause, fullscreen, mute, volume, seek)."""
         # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
-        # pyrefly: ignore [missing-import]
-        import pywinauto.mouse as mouse
 
         cmd = intent.parameters.get("command", "play_pause").lower()
 
@@ -466,18 +464,11 @@ class UIAExecutor:
             app = self._get_app_connection_any_browser()
             window = app.top_window()
             window.set_focus()
-            time.sleep(0.2)
+            time.sleep(0.15)
 
-            rect = window.rectangle()
-            # Click inside the video player area to ensure keyboard shortcuts are directed to the player
-            center_x = rect.left + int(rect.width() * 0.5)
-            center_y = rect.top + int(rect.height() * 0.45)
-
-            # Blur address bar / dismiss overlays, then focus video area
+            # Blur address bar / dismiss popups without clicking on the video
             send_keys("{ESC}")
             time.sleep(0.1)
-            mouse.click(coords=(center_x, center_y))
-            time.sleep(0.15)
         except Exception:
             pass
 

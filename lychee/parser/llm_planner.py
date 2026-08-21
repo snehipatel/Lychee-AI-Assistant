@@ -146,6 +146,16 @@ class LLMPlanner:
         """Universal Semantic Rule Engine — decomposes any query into workflows."""
         lower = raw.lower().strip()
 
+        # Step 0: Check RuleParser first for direct interactive actions (media, scroll, tabs, select, app controls)
+        from lychee.parser.rule_parser import RuleParser
+        rp_intent = RuleParser()._parse_single_command(raw)
+        if rp_intent and rp_intent.action in (
+            Action.MEDIA_CONTROL, Action.SELECT_RESULT, Action.SCROLL,
+            Action.NEW_TAB, Action.CLOSE_TAB, Action.SAVE,
+            Action.MINIMIZE, Action.MAXIMIZE, Action.CLOSE_APP
+        ):
+            return [rp_intent]
+
         # ─── Pattern 1: Spotify / Music Playback ───────────────────────────
         if "spotify" in lower:
             m = re.search(r"(?:play|listen\s+to|open|search)\s+(.+?)(?:\s+on\s+spotify)?$", lower)
