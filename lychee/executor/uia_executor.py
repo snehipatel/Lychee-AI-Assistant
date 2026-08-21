@@ -344,6 +344,103 @@ class UIAExecutor:
         send_keys("^s")
         return "Sent Ctrl+S (Save)"
 
+    def scroll_page(self, intent: Intent) -> str:
+        """Scroll the active window or page up or down."""
+        from pywinauto.keyboard import send_keys
+
+        direction = intent.parameters.get("direction", "down").lower()
+        amount = int(intent.parameters.get("amount", 1))
+
+        if direction == "up":
+            for _ in range(amount):
+                send_keys("{PGUP}")
+                time.sleep(0.1)
+            return "Scrolled page up"
+        else:
+            for _ in range(amount):
+                send_keys("{PGDN}")
+                time.sleep(0.1)
+            return "Scrolled page down"
+
+    def select_search_result(self, intent: Intent) -> str:
+        """Click or play the 1st, 2nd, 3rd, etc. video or search result link."""
+        from pywinauto.keyboard import send_keys
+        import pywinauto.mouse as mouse
+
+        index = int(intent.parameters.get("index", 1))
+        target_type = intent.parameters.get("target_type", "video")
+
+        try:
+            app = self._get_app_connection_any_browser()
+            window = app.top_window()
+            window.set_focus()
+            time.sleep(0.3)
+        except Exception:
+            pass
+
+        # Strategy 1: Tab down to the nth result item and press Enter
+        # On YouTube: 1st video is reached after ~4 tabs, 2nd after ~6 tabs
+        tab_count = 3 + (index - 1) * 2
+        send_keys(f"{{TAB {tab_count}}}")
+        time.sleep(0.2)
+        send_keys("{ENTER}")
+
+        return f"Selected {target_type} #{index}"
+
+    def new_tab(self, intent: Intent) -> str:
+        """Open a new tab in the active browser window (Ctrl+T)."""
+        from pywinauto.keyboard import send_keys
+
+        try:
+            app = self._get_app_connection_any_browser()
+            window = app.top_window()
+            window.set_focus()
+            time.sleep(0.2)
+        except Exception:
+            pass
+
+        send_keys("^t")  # Ctrl+T
+        return "Opened new tab"
+
+    def close_tab(self, intent: Intent) -> str:
+        """Close the active browser tab (Ctrl+W)."""
+        from pywinauto.keyboard import send_keys
+
+        try:
+            app = self._get_app_connection_any_browser()
+            window = app.top_window()
+            window.set_focus()
+            time.sleep(0.2)
+        except Exception:
+            pass
+
+        send_keys("^w")  # Ctrl+W
+        return "Closed active tab"
+
+    def media_control(self, intent: Intent) -> str:
+        """Control media playback (play/pause, fullscreen, mute)."""
+        from pywinauto.keyboard import send_keys
+
+        cmd = intent.parameters.get("command", "play_pause").lower()
+
+        try:
+            app = self._get_app_connection_any_browser()
+            window = app.top_window()
+            window.set_focus()
+            time.sleep(0.2)
+        except Exception:
+            pass
+
+        if cmd in ("fullscreen", "full screen", "maximize"):
+            send_keys("f")
+            return "Toggled fullscreen"
+        elif cmd in ("mute", "unmute", "sound"):
+            send_keys("m")
+            return "Toggled mute"
+        else:
+            send_keys("k")  # YouTube play/pause shortcut
+            return "Toggled media playback"
+
     # ─── Internal Helpers ─────────────────────────────────────────────────
 
     def _get_handler(self, action: Action):
@@ -357,6 +454,11 @@ class UIAExecutor:
             Action.MINIMIZE: self.minimize_window,
             Action.MAXIMIZE: self.maximize_window,
             Action.SAVE: self.save,
+            Action.SCROLL: self.scroll_page,
+            Action.SELECT_RESULT: self.select_search_result,
+            Action.NEW_TAB: self.new_tab,
+            Action.CLOSE_TAB: self.close_tab,
+            Action.MEDIA_CONTROL: self.media_control,
         }
         return handlers.get(action)
 

@@ -1,6 +1,6 @@
 """Pipeline Orchestrator — executes multi-step intent plans and handles feedback.
 
-Connects the SmartParser (Rule + LLM) with the UIAExecutor and FloatingWidget HUD.
+Connects the SmartParser (Rule + LLM) with the UIAExecutor, SessionContext, and FloatingWidget HUD.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import logging
 import time
 from typing import Any
 
+from lychee.core.context import SessionContext
 from lychee.executor.uia_executor import UIAExecutor
 from lychee.parser.intent import Action, Intent
 from lychee.parser.smart_parser import SmartParser
@@ -24,10 +25,12 @@ class Pipeline:
         parser: SmartParser | None = None,
         executor: UIAExecutor | None = None,
         overlay: Any | None = None,
+        context: SessionContext | None = None,
     ) -> None:
         self.parser = parser or SmartParser()
         self.executor = executor or UIAExecutor()
         self.overlay = overlay
+        self.context = context or SessionContext()
 
     def execute_command(self, raw_text: str) -> list[dict[str, Any]]:
         """Parse raw speech or text into action plan and execute all steps sequentially.
@@ -66,13 +69,16 @@ class Pipeline:
             result = self.executor.execute(intent)
             results.append(result)
 
-            if not result.get("success", False):
+            # Update session context after execution
+            if result.get("success", False):
+                self.context.update(intent)
+            else:
                 logger.error("Step failed: %s", result.get("message"))
                 if self.overlay:
                     self.overlay.set_error(result.get("message", "Action failed"))
                 break
 
-            time.sleep(0.3)  # Settle delay between compound actions
+            time.sleep(0.25)  # Settle delay between compound actions
 
         # 3. Final status
         all_ok = all(r.get("success", False) for r in results)

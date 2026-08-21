@@ -8,11 +8,7 @@ from typing import Any
 
 
 class Action(Enum):
-    """Actions the executor knows how to perform.
-
-    MVP actions only — add more as needed, but every entry here must have
-    a corresponding handler in uia_executor.py.
-    """
+    """Actions the executor knows how to perform."""
 
     OPEN_APP = "open_app"
     CLOSE_APP = "close_app"
@@ -22,6 +18,11 @@ class Action(Enum):
     MINIMIZE = "minimize"
     MAXIMIZE = "maximize"
     SAVE = "save"               # Ctrl+S shortcut
+    SCROLL = "scroll"           # Scroll page up/down
+    SELECT_RESULT = "select_result"  # Click/play 1st, 2nd, 3rd search result or video
+    NEW_TAB = "new_tab"         # Open new tab in current browser window (Ctrl+T)
+    CLOSE_TAB = "close_tab"     # Close current browser tab (Ctrl+W)
+    MEDIA_CONTROL = "media_control"  # Play/pause, fullscreen, mute
     UNKNOWN = "unknown"
 
 
@@ -33,10 +34,6 @@ class Intent:
         action: What to do (from the Action enum).
         target: What to do it to — app name, element name, URL, etc.
         parameters: Extra context the executor might need.
-            Examples:
-                {"text": "hello"}  for TYPE_TEXT
-                {"url": "youtube.com"}  for NAVIGATE
-                {"key": "ctrl+s"}  for keyboard shortcuts
         confidence: How confident the parser is (1.0 for hardcoded rules).
         raw_text: The original text fragment this intent was parsed from.
     """

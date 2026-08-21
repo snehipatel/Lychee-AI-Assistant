@@ -1,8 +1,8 @@
-"""Rule-based Intent Parser with Compound Command Splitting.
+"""Rule-based Intent Parser with Compound Command Splitting and Interactive Controls.
 
 Transforms natural language input (spoken or typed) into one or more structured
-Intent objects. Handles compound sentences (e.g., 'open chrome and go to youtube.com'),
-flexible phrasing, standalone app names, and action verbs.
+Intent objects. Handles compound sentences, scrolling, link/video selection by index,
+tab management, media controls, and direct application operations.
 """
 
 from __future__ import annotations
@@ -12,6 +12,20 @@ from typing import Any
 
 from lychee.executor.app_registry import _ALIAS_MAP, list_apps
 from lychee.parser.intent import Action, Intent
+
+# Word to ordinal number map
+ORDINAL_MAP = {
+    "first": 1, "1st": 1, "one": 1,
+    "second": 2, "2nd": 2, "two": 2,
+    "third": 3, "3rd": 3, "three": 3,
+    "fourth": 4, "4th": 4, "four": 4,
+    "fifth": 5, "5th": 5, "five": 5,
+    "sixth": 6, "6th": 6, "six": 6,
+    "seventh": 7, "7th": 7, "seven": 7,
+    "eighth": 8, "8th": 8, "eight": 8,
+    "ninth": 9, "9th": 9, "nine": 9,
+    "tenth": 10, "10th": 10, "ten": 10,
+}
 
 
 class RuleParser:
@@ -51,7 +65,6 @@ class RuleParser:
         Example:
             'open chrome and go to youtube.com' -> ['open chrome', 'go to youtube.com']
         """
-        # Replace sequence connectors with a standard delimiter
         cleaned = re.sub(r"\s+(?:and\s+then|and|then)\s+", " ; ", text, flags=re.IGNORECASE)
         cleaned = cleaned.replace(",", " ; ")
 
@@ -73,7 +86,64 @@ class RuleParser:
         if re.match(r"^(?:save|save\s+file|save\s+document|save\s+it|ctrl\s+s)$", lower):
             return Intent(action=Action.SAVE, raw_text=raw)
 
-        # ─── 2. Window Management (Minimize / Maximize) ────────────────────
+        # ─── 2. Interactive Navigation: Scrolling ─────────────────────────
+        # 'scroll the page', 'scroll down', 'scroll up', 'scroll 2 times'
+        if re.match(r"^(?:scroll\s+(?:the\s+)?page\s+up|scroll\s+up|page\s+up)$", lower):
+            return Intent(action=Action.SCROLL, parameters={"direction": "up", "amount": 1}, raw_text=raw)
+
+        m = re.match(r"^(?:scroll\s+(?:the\s+)?page(?:\s+down)?|scroll\s+down|scroll)(?:\s+(\d+)\s+times?)?$", lower)
+        if m:
+            amount = int(m.group(1)) if m.group(1) else 1
+            return Intent(action=Action.SCROLL, parameters={"direction": "down", "amount": amount}, raw_text=raw)
+
+        # ─── 3. Interactive Navigation: Result Selection by Index ──────────
+        # e.g., 'play the 2nd video', 'click on the 1st link', 'open second result', 'play first video'
+        select_match = re.match(
+            r"^(?:play|click|open|select|watch|choose)(?:\s+(?:on|the))?\s+(?:the\s+)?([a-z0-9]+)\s+(video|link|result|song|one)?$",
+            lower
+        )
+        if not select_match:
+            # e.g., 'the 2nd video', '1st link', 'second video'
+            select_match = re.match(
+                r"^(?:the\s+)?([a-z0-9]+)\s+(video|link|result|one)$",
+                lower
+            )
+
+        if select_match:
+            ordinal_str = select_match.group(1)
+            target_type = select_match.group(2) or "video"
+
+            idx = ORDINAL_MAP.get(ordinal_str)
+            if not idx:
+                # Try parsing as digit like '2' or '3'
+                digits = re.findall(r"\d+", ordinal_str)
+                if digits:
+                    idx = int(digits[0])
+
+            if idx:
+                return Intent(action=Action.SELECT_RESULT, parameters={"index": idx, "target_type": target_type}, raw_text=raw)
+
+        # ─── 4. Interactive Browser Tab Management ────────────────────────
+        # 'open new tab in current window', 'open new tab', 'new tab'
+        if re.match(r"^(?:open\s+(?:a\s+)?new\s+tab(?:\s+in\s+current\s+window)?|new\s+tab)$", lower):
+            return Intent(action=Action.NEW_TAB, raw_text=raw)
+
+        # 'close tab', 'close this tab'
+        if re.match(r"^(?:close\s+(?:this\s+)?tab|close\s+tab)$", lower):
+            return Intent(action=Action.CLOSE_TAB, raw_text=raw)
+
+        # ─── 5. Media Playback Controls ───────────────────────────────────
+        # 'pause', 'pause video', 'resume', 'fullscreen', 'mute'
+        if re.match(r"^(?:pause|play\s+pause|pause\s+video|resume|stop\s+video)$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "play_pause"}, raw_text=raw)
+
+        if re.match(r"^(?:fullscreen|full\s+screen|toggle\s+fullscreen)$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "fullscreen"}, raw_text=raw)
+
+        if re.match(r"^(?:mute|unmute|mute\s+video|unmute\s+video)$", lower):
+            return Intent(action=Action.MEDIA_CONTROL, parameters={"command": "mute"}, raw_text=raw)
+
+        # ─── 6. Window Management (Minimize / Maximize) ────────────────────
         m = re.match(r"^(?:minimize|min)(?:\s+(?:the\s+)?(.+))?$", lower)
         if m:
             target = m.group(1) or ""
@@ -84,8 +154,7 @@ class RuleParser:
             target = m.group(1) or ""
             return Intent(action=Action.MAXIMIZE, target=target.strip(), raw_text=raw)
 
-        # ─── 3. Close App Patterns ─────────────────────────────────────────
-        # 'close notepad', 'kill chrome', 'exit vs code', 'shut down explorer'
+        # ─── 7. Close App Patterns ─────────────────────────────────────────
         m = re.match(
             r"^(?:close|quit|exit|kill|terminate|shut\s*down|shut|stop)(?:\s+(?:the\s+)?(.+))?$",
             lower
@@ -94,27 +163,23 @@ class RuleParser:
             target = m.group(1) or ""
             return Intent(action=Action.CLOSE_APP, target=target.strip(), raw_text=raw)
 
-        # 'notepad close', 'chrome kill' (app name first)
         m = re.match(r"^(.+)\s+(?:close|quit|exit|kill)$", lower)
         if m:
             target = m.group(1).strip()
             return Intent(action=Action.CLOSE_APP, target=target, raw_text=raw)
 
-        # ─── 4. Navigation & Search ───────────────────────────────────────
-        # 'go to youtube.com', 'navigate to google.com', 'visit reddit.com'
+        # ─── 8. Navigation & Search ───────────────────────────────────────
         m = re.match(r"^(?:go\s+to|goto|navigate\s+to|navigate|visit|browse\s+to)\s+(.+)$", lower)
         if m:
             url = self._format_url(m.group(1).strip())
             return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, raw_text=raw)
 
-        # 'search for weather today', 'google python tutorial', 'search cars'
         m = re.match(r"^(?:search\s+for|search|google\s+search|google|find)\s+(.+)$", lower)
         if m:
             query = m.group(1).strip()
             url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
             return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url, "query": query}, raw_text=raw)
 
-        # Direct domain or URL (e.g. 'youtube.com' or 'open youtube.com')
         url_match = re.match(
             r"^(?:open\s+)?(https?://\S+|www\.\S+|[\w-]+\.(?:com|org|net|io|edu|gov|co|in|ai)(?:/\S*)?)$",
             lower
@@ -123,30 +188,26 @@ class RuleParser:
             url = self._format_url(url_match.group(1).strip())
             return Intent(action=Action.NAVIGATE, target=url, parameters={"url": url}, raw_text=raw)
 
-        # ─── 5. Typing / Writing Text ─────────────────────────────────────
-        # 'type hello world', 'write test message', 'enter 1234'
+        # ─── 9. Typing / Writing Text ─────────────────────────────────────
         m = re.match(r"^(?:type|write|enter|input|say)\s+(.+)$", lower)
         if m:
             text_to_type = m.group(1).strip()
             return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, raw_text=raw)
 
-        # ─── 6. Open App Patterns ──────────────────────────────────────────
-        # 'open chrome', 'launch notepad', 'start vs code', 'run calculator'
+        # ─── 10. Open App Patterns ─────────────────────────────────────────
         m = re.match(r"^(?:open|launch|start|run|open\s+up|start\s+up|please\s+open)\s+(.+)$", lower)
         if m:
             target = m.group(1).strip()
-            # If target looks like a complex goal (contains 'youtube', 'google', 'video', or ' on '), don't treat as single app
             complex_markers = ("youtube", "google", "video", " on ", " about ", " for ", " of ", " song ", " music ")
             if not any(marker in target for marker in complex_markers):
                 return Intent(action=Action.OPEN_APP, target=target, raw_text=raw)
 
-        # ─── 7. Standalone App Name (Default to OPEN_APP) ───────────────────
-        # If user simply says 'notepad', 'calculator', 'chrome', 'vscode', etc.
+        # ─── 11. Standalone App Name ──────────────────────────────────────
         cleaned_target = lower.strip()
         if cleaned_target in self._known_app_aliases:
             return Intent(action=Action.OPEN_APP, target=cleaned_target, raw_text=raw)
 
-        # ─── 8. Fallback / Unrecognized ────────────────────────────────────
+        # ─── 12. Fallback / Unrecognized ──────────────────────────────────
         return Intent(action=Action.UNKNOWN, target=raw, raw_text=raw)
 
     @staticmethod
