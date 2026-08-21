@@ -43,7 +43,6 @@ class TestInteractiveControls:
         assert intents[0].parameters["amount"] == 3
 
     def test_play_second_video_on_screen_variations(self, smart_parser):
-        # User test cases:
         for cmd in (
             "play the second video on the screen",
             "play the 2nd video on the screen",
@@ -59,7 +58,6 @@ class TestInteractiveControls:
             assert intents[0].parameters["index"] == 2, f"Failed for {cmd}"
 
     def test_click_first_link(self, parser):
-        # User test case: "click on the 1st link"
         intents = parser.parse("click on the 1st link")
         assert len(intents) == 1
         assert intents[0].action == Action.SELECT_RESULT
@@ -79,14 +77,12 @@ class TestInteractiveControls:
         assert intents[0].parameters["index"] == 3
 
     def test_play_named_video(self, smart_parser):
-        # User test case: "play the video named Java tutorial for beginners"
         intents = smart_parser.parse("play the video named Java tutorial for beginners")
         assert len(intents) >= 1
         assert intents[0].action == Action.NAVIGATE
         assert "java+tutorial+for+beginners" in intents[0].parameters["url"].lower()
 
     def test_open_new_tab_in_current_window(self, parser):
-        # User test case: "open new tab in current window"
         for cmd in ("open new tab in current window", "open a new tab", "new tab"):
             intents = parser.parse(cmd)
             assert len(intents) == 1
@@ -98,16 +94,36 @@ class TestInteractiveControls:
             assert len(intents) == 1
             assert intents[0].action == Action.CLOSE_TAB
 
-    def test_media_controls(self, parser):
-        intents = parser.parse("pause video")
-        assert len(intents) == 1
-        assert intents[0].action == Action.MEDIA_CONTROL
-        assert intents[0].parameters["command"] == "play_pause"
+    def test_media_controls_play_pause(self, parser):
+        for cmd in ("play", "pause", "resume", "stop", "play video", "pause video", "toggle playback"):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.MEDIA_CONTROL, f"Failed for {cmd}"
+            assert intents[0].parameters["command"] == "play_pause", f"Failed for {cmd}"
 
-        intents = parser.parse("fullscreen")
-        assert len(intents) == 1
-        assert intents[0].action == Action.MEDIA_CONTROL
-        assert intents[0].parameters["command"] == "fullscreen"
+    def test_media_controls_fullscreen(self, parser):
+        for cmd in ("fullscreen", "full screen", "toggle fullscreen", "exit fullscreen"):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.MEDIA_CONTROL, f"Failed for {cmd}"
+            assert intents[0].parameters["command"] == "fullscreen", f"Failed for {cmd}"
+
+    def test_media_controls_mute(self, parser):
+        for cmd in ("mute", "unmute", "mute video", "unmute video"):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.MEDIA_CONTROL, f"Failed for {cmd}"
+            assert intents[0].parameters["command"] == "mute", f"Failed for {cmd}"
+
+    def test_media_controls_volume_and_seek(self, parser):
+        intents = parser.parse("volume up")
+        assert intents[0].parameters["command"] == "volume_up"
+
+        intents = parser.parse("volume down")
+        assert intents[0].parameters["command"] == "volume_down"
+
+        intents = parser.parse("restart video")
+        assert intents[0].parameters["command"] == "restart"
 
 
 class TestSessionContext:

@@ -454,9 +454,11 @@ class UIAExecutor:
         return "Closed active tab"
 
     def media_control(self, intent: Intent) -> str:
-        """Control media playback (play/pause, fullscreen, mute)."""
+        """Control media playback (play/pause, fullscreen, mute, volume, seek)."""
         # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
+        # pyrefly: ignore [missing-import]
+        import pywinauto.mouse as mouse
 
         cmd = intent.parameters.get("command", "play_pause").lower()
 
@@ -465,17 +467,44 @@ class UIAExecutor:
             window = app.top_window()
             window.set_focus()
             time.sleep(0.2)
+
+            rect = window.rectangle()
+            # Click inside the video player area to ensure keyboard shortcuts are directed to the player
+            center_x = rect.left + int(rect.width() * 0.5)
+            center_y = rect.top + int(rect.height() * 0.45)
+
+            # Blur address bar / dismiss overlays, then focus video area
+            send_keys("{ESC}")
+            time.sleep(0.1)
+            mouse.click(coords=(center_x, center_y))
+            time.sleep(0.15)
         except Exception:
             pass
 
-        if cmd in ("fullscreen", "full screen", "maximize"):
+        if cmd in ("fullscreen", "full screen", "maximize", "theatre mode", "theater mode"):
             send_keys("f")
             return "Toggled fullscreen"
         elif cmd in ("mute", "unmute", "sound"):
             send_keys("m")
             return "Toggled mute"
+        elif cmd == "volume_up":
+            send_keys("{UP 3}")
+            return "Increased volume"
+        elif cmd == "volume_down":
+            send_keys("{DOWN 3}")
+            return "Decreased volume"
+        elif cmd == "restart":
+            send_keys("0")
+            return "Restarted video"
+        elif cmd == "forward":
+            send_keys("l")
+            return "Skipped forward 10s"
+        elif cmd == "rewind":
+            send_keys("j")
+            return "Skipped backward 10s"
         else:
-            send_keys("k")  # YouTube play/pause shortcut
+            # YouTube universal play/pause shortcut is 'k' or Space
+            send_keys("k")
             return "Toggled media playback"
 
     # ─── Internal Helpers ─────────────────────────────────────────────────
