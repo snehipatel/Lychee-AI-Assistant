@@ -153,7 +153,24 @@ class LLMPlanner:
                 Intent(action=Action.OPEN_APP, target="spotify", raw_text=raw),
             ]
 
-        # ─── Pattern 2: YouTube / Video & Media Playback ───────────────────
+        # ─── Pattern 2: Interactive Video / Link Selection ─────────────────
+        # e.g., 'play the second video on the screen', 'click 1st link', 'play video 2'
+        ordinal_words = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+                         "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th")
+        if (any(ord_w in lower for ord_w in ordinal_words) or re.search(r"\b(?:number|#)\s*\d+\b", lower)) and any(kw in lower for kw in ("video", "link", "result", "one", "song", "item")):
+            from lychee.parser.rule_parser import RuleParser
+            rp_intent = RuleParser()._parse_single_command(raw)
+            if rp_intent and rp_intent.action == Action.SELECT_RESULT:
+                return [rp_intent]
+
+        # Case: Named video on current page (e.g. 'play the video named Java tutorial for beginners')
+        if any(k in lower for k in ("named", "titled", "called")) and "video" in lower:
+            from lychee.parser.rule_parser import RuleParser
+            rp_intent = RuleParser()._parse_single_command(raw)
+            if rp_intent:
+                return [rp_intent]
+
+        # ─── Pattern 3: YouTube / Video & Media Playback ───────────────────
         # Matches ANY query referencing YouTube, videos, watching, playing, trailers, etc.
         if "youtube" in lower or "video" in lower or "watch" in lower or "trailer" in lower:
             # Strip platform keywords and action prefixes to isolate pure query

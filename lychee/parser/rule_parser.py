@@ -97,25 +97,51 @@ class RuleParser:
             return Intent(action=Action.SCROLL, parameters={"direction": "down", "amount": amount}, raw_text=raw)
 
         # ─── 3. Interactive Navigation: Result Selection by Index ──────────
-        # e.g., 'play the 2nd video', 'click on the 1st link', 'open second result', 'play first video'
-        select_match = re.match(
-            r"^(?:play|click|open|select|watch|choose)(?:\s+(?:on|the))?\s+(?:the\s+)?([a-z0-9]+)\s+(video|link|result|song|one)?$",
+        # e.g., 'play the 2nd video on the screen', 'play video 2', 'click on the 1st link',
+        #       'open second result', 'play first video', 'the second video on the screen'
+
+        # Case A: Named video/link (e.g. 'play the video named Java tutorial for beginners')
+        named_match = re.match(
+            r"^(?:play|click|open|select|watch)\s+(?:the\s+)?(?:video|link|result|song)?\s*(?:named|titled|called)\s+(.+)$",
+            lower
+        )
+        if named_match:
+            video_name = named_match.group(1).strip()
+            # If user asks for a specific named video on the current screen, search and load it
+            encoded_name = video_name.replace(" ", "+")
+            yt_url = f"https://www.youtube.com/results?search_query={encoded_name}"
+            return Intent(
+                action=Action.NAVIGATE,
+                target=yt_url,
+                parameters={"url": yt_url, "query": video_name, "auto_play": True},
+                raw_text=raw
+            )
+
+        # Case B: Index/Ordinal Selection (e.g. 'play the second video on the screen', 'video 2', 'click 1st link')
+        select_match = re.search(
+            r"(?:play|click|open|select|watch|choose)?(?:\s+(?:on|to))?(?:\s+the)?\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(video|link|result|song|one|item)(?:\s+(?:on|from|in)\s+(?:the\s+)?(?:screen|page|list|youtube))?",
             lower
         )
         if not select_match:
-            # e.g., 'the 2nd video', '1st link', 'second video'
-            select_match = re.match(
-                r"^(?:the\s+)?([a-z0-9]+)\s+(video|link|result|one)$",
+            # e.g., 'play video 2', 'video number 3 on screen'
+            select_match = re.search(
+                r"(?:play|click|open|select|watch|choose)?\s*(?:the\s+)?(video|link|result|song|item)\s+(?:number\s+|#\s*)?(\d+|first|second|third|fourth|fifth|one|two|three|four|five)(?:\s+(?:on|from|in)\s+(?:the\s+)?(?:screen|page|list|youtube))?",
                 lower
             )
-
-        if select_match:
+            if select_match:
+                # Groups swapped: group 1 is target_type, group 2 is ordinal_str
+                target_type = select_match.group(1) or "video"
+                ordinal_str = select_match.group(2)
+            else:
+                ordinal_str = None
+                target_type = "video"
+        else:
             ordinal_str = select_match.group(1)
             target_type = select_match.group(2) or "video"
 
+        if ordinal_str:
             idx = ORDINAL_MAP.get(ordinal_str)
             if not idx:
-                # Try parsing as digit like '2' or '3'
                 digits = re.findall(r"\d+", ordinal_str)
                 if digits:
                     idx = int(digits[0])

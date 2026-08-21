@@ -21,13 +21,17 @@ import subprocess
 import time
 from typing import Any
 
+# pyrefly: ignore [missing-import]
 from pywinauto import Desktop
+# pyrefly: ignore [missing-import]
 from pywinauto.application import Application
+# pyrefly: ignore [missing-import]
 from pywinauto.findwindows import (
     ElementAmbiguousError,
     ElementNotFoundError,
     find_elements,
 )
+# pyrefly: ignore [missing-import]
 from pywinauto.timings import TimeoutError as PywinautoTimeoutError
 
 from lychee.config import (
@@ -193,6 +197,7 @@ class UIAExecutor:
     def close_app(self, intent: Intent) -> str:
         """Close an application's main window."""
         target = intent.target.strip()
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         # Handle generic targets like 'close', 'close window', 'close it'
@@ -266,6 +271,7 @@ class UIAExecutor:
 
         # Use clipboard paste for fast, 100% accurate text entry without pywinauto key corruption
         import pyperclip
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         pyperclip.copy(text)
@@ -297,6 +303,7 @@ class UIAExecutor:
         app = self._get_app_connection_any_browser()
 
         import pyperclip
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         # Focus address bar via keyboard shortcut (works in all browsers)
@@ -333,6 +340,7 @@ class UIAExecutor:
 
     def save(self, intent: Intent) -> str:
         """Send Ctrl+S to the active window."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         if intent.target:
@@ -346,6 +354,7 @@ class UIAExecutor:
 
     def scroll_page(self, intent: Intent) -> str:
         """Scroll the active window or page up or down."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         direction = intent.parameters.get("direction", "down").lower()
@@ -364,7 +373,9 @@ class UIAExecutor:
 
     def select_search_result(self, intent: Intent) -> str:
         """Click or play the 1st, 2nd, 3rd, etc. video or search result link."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
+        # pyrefly: ignore [missing-import]
         import pywinauto.mouse as mouse
 
         index = int(intent.parameters.get("index", 1))
@@ -375,20 +386,44 @@ class UIAExecutor:
             window = app.top_window()
             window.set_focus()
             time.sleep(0.3)
-        except Exception:
-            pass
+            rect = window.rectangle()
 
-        # Strategy 1: Tab down to the nth result item and press Enter
-        # On YouTube: 1st video is reached after ~4 tabs, 2nd after ~6 tabs
-        tab_count = 3 + (index - 1) * 2
-        send_keys(f"{{TAB {tab_count}}}")
-        time.sleep(0.2)
-        send_keys("{ENTER}")
+            # If selecting 3rd or later video, scroll down slightly first
+            if index >= 3:
+                send_keys("{PGDN}")
+                time.sleep(0.3)
+                # After scroll, relative position resets
+                effective_index = (index - 1) % 2 + 1
+            else:
+                effective_index = index
 
-        return f"Selected {target_type} #{index}"
+            # Video thumbnail / result link coordinate calculation
+            # Video thumbnails are in the central-left column of the browser
+            target_x = rect.left + int(rect.width() * 0.38)
+            base_y = rect.top + int(rect.height() * 0.28)
+            spacing_y = int(rect.height() * 0.22)
+            target_y = base_y + (effective_index - 1) * spacing_y
+
+            # Clamp coordinates to inside the window
+            target_x = max(rect.left + 50, min(rect.right - 50, target_x))
+            target_y = max(rect.top + 100, min(rect.bottom - 50, target_y))
+
+            # Direct mouse click on the video thumbnail/title
+            mouse.click(coords=(target_x, target_y))
+            time.sleep(0.2)
+
+            return f"Playing {target_type} #{index}"
+        except Exception as exc:
+            # Fallback to keyboard navigation if coordinates fail
+            tab_count = 4 + (index - 1) * 2
+            send_keys(f"{{TAB {tab_count}}}")
+            time.sleep(0.2)
+            send_keys("{ENTER}")
+            return f"Selected {target_type} #{index}"
 
     def new_tab(self, intent: Intent) -> str:
         """Open a new tab in the active browser window (Ctrl+T)."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         try:
@@ -404,6 +439,7 @@ class UIAExecutor:
 
     def close_tab(self, intent: Intent) -> str:
         """Close the active browser tab (Ctrl+W)."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         try:
@@ -419,6 +455,7 @@ class UIAExecutor:
 
     def media_control(self, intent: Intent) -> str:
         """Control media playback (play/pause, fullscreen, mute)."""
+        # pyrefly: ignore [missing-import]
         from pywinauto.keyboard import send_keys
 
         cmd = intent.parameters.get("command", "play_pause").lower()

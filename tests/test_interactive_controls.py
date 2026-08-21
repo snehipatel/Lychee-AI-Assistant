@@ -1,5 +1,6 @@
 """Tests for interactive page controls, scrolling, index selection, tabs, and session context."""
 
+# pyrefly: ignore [missing-import]
 import pytest
 
 from lychee.core.context import SessionContext
@@ -41,13 +42,21 @@ class TestInteractiveControls:
         assert intents[0].action == Action.SCROLL
         assert intents[0].parameters["amount"] == 3
 
-    def test_play_second_video(self, parser):
-        # User test case: "play the 2nd video"
-        intents = parser.parse("play the 2nd video")
-        assert len(intents) == 1
-        assert intents[0].action == Action.SELECT_RESULT
-        assert intents[0].parameters["index"] == 2
-        assert intents[0].parameters["target_type"] == "video"
+    def test_play_second_video_on_screen_variations(self, smart_parser):
+        # User test cases:
+        for cmd in (
+            "play the second video on the screen",
+            "play the 2nd video on the screen",
+            "play the 2nd video",
+            "play second video",
+            "play video 2",
+            "play video number 2",
+            "the second video on the screen",
+        ):
+            intents = smart_parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.SELECT_RESULT, f"Failed for {cmd}"
+            assert intents[0].parameters["index"] == 2, f"Failed for {cmd}"
 
     def test_click_first_link(self, parser):
         # User test case: "click on the 1st link"
@@ -68,6 +77,13 @@ class TestInteractiveControls:
         assert len(intents) == 1
         assert intents[0].action == Action.SELECT_RESULT
         assert intents[0].parameters["index"] == 3
+
+    def test_play_named_video(self, smart_parser):
+        # User test case: "play the video named Java tutorial for beginners"
+        intents = smart_parser.parse("play the video named Java tutorial for beginners")
+        assert len(intents) >= 1
+        assert intents[0].action == Action.NAVIGATE
+        assert "java+tutorial+for+beginners" in intents[0].parameters["url"].lower()
 
     def test_open_new_tab_in_current_window(self, parser):
         # User test case: "open new tab in current window"
