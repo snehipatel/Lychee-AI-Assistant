@@ -276,6 +276,7 @@ def _run_voice_mode(
     engine.on_wake = on_wake
     if overlay:
         overlay.on_toggle_mute = on_toggle_mute
+        engine.on_audio_level = overlay.update_audio_level
 
     try:
         engine.start()

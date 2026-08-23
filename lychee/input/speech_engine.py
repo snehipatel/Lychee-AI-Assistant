@@ -97,6 +97,7 @@ class SpeechEngine:
         self.on_mute_change: Callable[[bool], None] | None = None  # Called on mute/unmute
         self.on_followup_opened: Callable[[float], None] | None = None  # Called when 5s follow-up window opens
         self.on_followup_closed: Callable[[], None] | None = None  # Called when 5s window closes (back to standby)
+        self.on_audio_level: Callable[[float], None] | None = None  # Live audio volume/frequency level (0.0 to 1.0)
 
         self._recognizer = sr.Recognizer()
         self._recognizer.energy_threshold = 300
@@ -249,7 +250,16 @@ class SpeechEngine:
         if status:
             logger.debug("Audio status: %s", status)
         if not self._muted:
-            self._audio_queue.put(bytes(indata))
+            raw = bytes(indata)
+            self._audio_queue.put(raw)
+            if self.on_audio_level:
+                try:
+                    rms = self._compute_rms(raw)
+                    thresh = max(100.0, float(self._energy_threshold))
+                    level = min(1.0, max(0.0, (rms - thresh * 0.3) / (thresh * 2.2)))
+                    self.on_audio_level(level)
+                except Exception:
+                    pass
 
     def _calibrate_noise(self) -> None:
         """Measure ambient noise for 0.4s and adjust threshold."""
