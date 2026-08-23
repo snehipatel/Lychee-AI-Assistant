@@ -52,6 +52,10 @@ _CLOSE_VERBS = frozenset({
 _TYPE_VERBS = frozenset({
     "type", "write", "right", "enter", "input", "say", "dictate",
     "take note", "take a note", "put down", "type in", "write down",
+    "also write", "also type", "also add", "also put",
+    "and write", "and type", "and add",
+    "write that", "type that", "add that", "add text", "write text",
+    "write further", "continue writing", "type further",
 })
 
 _NAVIGATE_VERBS = frozenset({
@@ -126,6 +130,9 @@ class RuleParser:
 
         if re.match(r"^(?:save|save\s+file|save\s+document|save\s+it|ctrl\s+s)$", lower):
             return Intent(action=Action.SAVE, confidence=1.0, raw_text=raw)
+
+        if re.match(r"^(?:new\s+line|next\s+line|add\s+(?:a\s+)?new\s+line|press\s+enter|hit\s+enter)$", lower):
+            return Intent(action=Action.TYPE_TEXT, parameters={"text": "\n", "press_enter": True}, confidence=1.0, raw_text=raw)
 
         # ─── 2. Interactive Navigation: Scrolling ─────────────────────────
         if re.match(r"^(?:scroll\s+(?:the\s+)?page\s+up|scroll\s+up|page\s+up)$", lower):

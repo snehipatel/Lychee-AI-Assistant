@@ -29,11 +29,12 @@ class SmartParser:
         self.ml_parser = MLClassifierParser()
         self.llm_planner = LLMPlanner(api_key=groq_api_key)
 
-    def parse(self, text: str) -> list[Intent]:
+    def parse(self, text: str, context: Any | None = None) -> list[Intent]:
         """Parse natural speech or text input into an executable list of Intent objects.
 
         Args:
             text: Raw spoken utterance or typed text.
+            context: Optional SessionContext containing active desktop state.
 
         Returns:
             List of Intent objects in execution order.
@@ -52,5 +53,5 @@ class SmartParser:
 
         # ─── Tier 2: Deep Cognitive Planning (Semantic Engine / Groq LLM) ───
         logger.info("Routing complex prompt %r to LLM Workflow Planner...", raw)
-        planned_intents = self.llm_planner.plan(raw)
+        planned_intents = self.llm_planner.plan(raw, context=context)
         return planned_intents

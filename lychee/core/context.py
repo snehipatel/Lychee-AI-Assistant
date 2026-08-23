@@ -52,10 +52,21 @@ class SessionContext:
             if query:
                 self.last_query = query
 
+        elif intent.action == Action.TYPE_TEXT:
+            if not self.active_app or self.active_app in ("notepad", "vscode", "word"):
+                self.current_platform = "text_editor"
+                if not self.active_app:
+                    self.active_app = (intent.target.lower() if intent.target else "notepad")
+
         elif intent.action == Action.CLOSE_APP:
-            if intent.target.lower() == self.active_app:
+            target = intent.target.lower() if intent.target else ""
+            if not target or target == self.active_app:
                 self.active_app = ""
                 self.current_platform = "desktop"
+
+    def is_text_editor_active(self) -> bool:
+        """True if Notepad, VSCode, or any text editor is currently active."""
+        return self.active_app in ("notepad", "vscode", "word") or self.current_platform == "text_editor"
 
     def is_browser_active(self) -> bool:
         return self.active_app in ("chrome", "edge", "browser") or self.current_platform in ("youtube", "google", "browser")
@@ -65,3 +76,8 @@ class SessionContext:
 
     def is_google_active(self) -> bool:
         return self.current_platform == "google"
+
+    def get_summary(self) -> str:
+        """Get a concise string description of the current desktop context for LLM planning."""
+        last_action_desc = f"{self.last_intents[-1].action.value} ({self.last_intents[-1].target or ''})" if self.last_intents else "none"
+        return f"active_app={self.active_app or 'none'}, platform={self.current_platform}, last_action={last_action_desc}"

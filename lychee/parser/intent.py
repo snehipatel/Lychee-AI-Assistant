@@ -23,6 +23,7 @@ class Action(Enum):
     NEW_TAB = "new_tab"         # Open new tab in current browser window (Ctrl+T)
     CLOSE_TAB = "close_tab"     # Close current browser tab (Ctrl+W)
     MEDIA_CONTROL = "media_control"  # Play/pause, fullscreen, mute
+    ANSWER_QUESTION = "answer_question"  # Conversational Q&A — answered by LLM, spoken by TTS
     UNKNOWN = "unknown"
 
 

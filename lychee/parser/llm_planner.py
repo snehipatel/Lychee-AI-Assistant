@@ -23,6 +23,7 @@ import re
 import urllib.parse
 from typing import Any
 
+from lychee.config import GROQ_CHAT_MODEL
 from lychee.executor.app_registry import _ALIAS_MAP, resolve, UnknownAppError
 from lychee.parser.intent import Action, Intent
 
@@ -43,6 +44,7 @@ VALID_ACTIONS = {
 
 SYSTEM_PROMPT = """You are Lychee AI Desktop Automation Planner.
 Your job is to convert natural language human user requests into an optimal, ordered list of desktop automation actions.
+You are aware of the current desktop state (active application, platform, and recent actions).
 
 Available actions:
 - open_app: {"action": "open_app", "target": "<app_name (e.g. chrome, notepad, vscode, calculator, spotify, paint, explorer, edge)>"}
@@ -54,16 +56,20 @@ Available actions:
 - save: {"action": "save"}
 
 Rules:
-1. When user asks to play/watch a video on YouTube (e.g. "start video of one shot OOPs using java on youtube"), output:
+1. When user asks to write or take notes and NO text editor is open:
+   - step 1: {"action": "open_app", "target": "notepad"}
+   - step 2: {"action": "type_text", "parameters": {"text": "Notes on <topic>:\n"}}
+2. When a text editor (e.g. notepad, vscode) is ALREADY active or the user was previously writing/typing:
+   - If the user speaks sentences to write/dictate (e.g. "my name is snehi", "i am pursuing b.tech", "i live in ahmedabad", "also add my email", "write that I love coding"):
+     Output: {"plan": [{"action": "type_text", "parameters": {"text": " <text_spoken>\n", "press_enter": false}}]}
+     DO NOT open Chrome or search Google! Continue typing into the active text editor.
+3. When user asks to play/watch a video on YouTube (e.g. "start video of one shot OOPs using java on youtube"):
    - open_app: chrome
    - navigate: https://www.youtube.com/results?search_query=<url_encoded_query>
-2. When user asks to search on Google or look up anything on the web:
+4. When user asks to search on Google or look up anything on the web:
    - open_app: chrome
    - navigate: https://www.google.com/search?q=<url_encoded_query>
-3. When user asks to write/take notes:
-   - open_app: notepad
-   - type_text: {"text": "<content to write>"}
-4. Output STRICT JSON format only:
+5. Output STRICT JSON format only:
    {"plan": [{"action": "...", "target": "...", "parameters": {...}}]}
 """
 
@@ -83,11 +89,12 @@ class LLMPlanner:
             except Exception as exc:
                 logger.debug("Could not initialize Groq client: %s", exc)
 
-    def plan(self, user_prompt: str) -> list[Intent]:
+    def plan(self, user_prompt: str, context: Any | None = None) -> list[Intent]:
         """Convert any human user request into an ordered sequence of Intent objects.
 
         Args:
             user_prompt: Natural language user instruction.
+            context: Optional SessionContext containing desktop state.
 
         Returns:
             List of Intent objects ready for execution.
@@ -99,26 +106,30 @@ class LLMPlanner:
         # 1. Try Groq Cloud LLM (if configured)
         if self._groq_client:
             try:
-                llm_intents = self._call_groq_llm(raw)
+                llm_intents = self._call_groq_llm(raw, context=context)
                 if llm_intents:
                     return llm_intents
             except Exception as exc:
                 logger.warning("LLM API call failed (%s), using Semantic Reasoning Engine.", exc)
 
         # 2. Universal Semantic Reasoning Engine (Handles ANY query with zero API key)
-        return self._semantic_reasoning(raw)
+        return self._semantic_reasoning(raw, context=context)
 
-    def _call_groq_llm(self, text: str) -> list[Intent] | None:
-        """Query Groq Llama-3.3-70B model with structured JSON response format."""
+    def _call_groq_llm(self, text: str, context: Any | None = None) -> list[Intent] | None:
+        """Query Groq model with structured JSON response format."""
+        system_content = SYSTEM_PROMPT
+        if context and hasattr(context, "get_summary"):
+            system_content += f"\n\n[Current Desktop State: {context.get_summary()}]"
+
         completion = self._groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_CHAT_MODEL,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_content},
                 {"role": "user", "content": text},
             ],
             response_format={"type": "json_object"},
             temperature=0.1,
-            max_tokens=300,
+            max_tokens=800,
         )
         content = completion.choices[0].message.content
         if not content:
@@ -138,11 +149,18 @@ class LLMPlanner:
 
             target = step.get("target", "")
             params = step.get("parameters", {})
+            if not isinstance(params, dict):
+                params = {}
+            if action_enum == Action.NAVIGATE and "url" not in params and target:
+                params["url"] = target
+            if action_enum == Action.OPEN_APP and "app" not in params and target:
+                params["app"] = target
+
             intents.append(Intent(action=action_enum, target=target, parameters=params, raw_text=text))
 
         return intents if intents else None
 
-    def _semantic_reasoning(self, raw: str) -> list[Intent]:
+    def _semantic_reasoning(self, raw: str, context: Any | None = None) -> list[Intent]:
         """Universal Semantic Rule Engine — decomposes any query into workflows."""
         lower = raw.lower().strip()
 
@@ -152,9 +170,20 @@ class LLMPlanner:
         if rp_intent and rp_intent.action in (
             Action.MEDIA_CONTROL, Action.SELECT_RESULT, Action.SCROLL,
             Action.NEW_TAB, Action.CLOSE_TAB, Action.SAVE,
-            Action.MINIMIZE, Action.MAXIMIZE, Action.CLOSE_APP
+            Action.MINIMIZE, Action.MAXIMIZE, Action.CLOSE_APP, Action.TYPE_TEXT
         ):
             return [rp_intent]
+
+        # Step 0.5: If text editor is active and user is speaking sentences, continue typing!
+        if context and hasattr(context, "is_text_editor_active") and context.is_text_editor_active():
+            # Check if this is an explicit command to open a different app or web search
+            is_explicit_app = any(app in lower for app in ("chrome", "calculator", "spotify", "vscode", "explorer", "paint")) and any(w in lower for w in ("open", "launch", "start"))
+            is_youtube_cmd = "youtube" in lower and any(w in lower for w in ("play", "start", "watch"))
+            if not is_explicit_app and not is_youtube_cmd:
+                # Strip leading filler words like "also", "and", "further"
+                clean_dictation = re.sub(r"^(?:also\s+(?:write|type|add)?|and\s+(?:write|type|add)?|write\s+(?:that|further)?|type\s+(?:that|further)?|add\s+(?:that)?)\s*", "", raw, flags=re.IGNORECASE).strip()
+                if clean_dictation:
+                    return [Intent(action=Action.TYPE_TEXT, target=getattr(context, "active_app", "notepad"), parameters={"text": f" {clean_dictation}\n"}, raw_text=raw)]
 
         # ─── Pattern 1: Spotify / Music Playback ───────────────────────────
         if "spotify" in lower:
