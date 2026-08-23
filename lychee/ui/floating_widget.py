@@ -1,18 +1,18 @@
-"""Pure Standalone Floating Lychee Mascot Widget with Speech-Reactive Abstract Soundwave Ring.
+"""Pure Standalone Floating Lychee Mascot Widget with Radial Speech Equalizer Ring.
 
 Displays the cute single Lychee mascot character with a 100% transparent background,
 floating seamlessly in the bottom-right of the screen, surrounded by dynamic,
-multi-layered frequency-reactive abstract soundwave contour rings (reference style).
+radial frequency-spectrum equalizer bars (exact match to reference image).
 
-Color-Coded Status Wave Ring:
-- 🟢 GREEN  (#00E676): LISTENING — Fluctuates in real time with the user's live speech frequency & volume!
-- 🟡 YELLOW (#FFD600): NOT LISTENING — Calm, subtle sleeping wave ripple (standby / muted).
-- 🔵 BLUE   (#00B0FF): WORKING ON THE COMMAND — Dynamic computational swirl wave (thinking / executing / speaking).
-- 🔴 RED    (#FF1744): ERROR — Alert harmonic jitter wave (failed / unrecognized command).
+Color-Coded Status Equalizer Ring:
+- 🟢 GREEN  (#00E676): LISTENING — Radial spectrum bars fluctuate and dance in real-time as the user speaks!
+- 🟡 YELLOW (#FFD600): NOT LISTENING — Calm, resting low-height bars with sleeping dull mascot (standby / muted).
+- 🔵 BLUE   (#00B0FF): WORKING ON THE COMMAND — Dynamic sweeping wave rotating through the equalizer bars.
+- 🔴 RED    (#FF1744): ERROR — Spiky alert spectrum bars (failed / unrecognized command).
 
 Features:
-- Live speech frequency/volume amplitude audio reactivity.
-- Multi-strand harmonic bezier wave contours matching the circular abstract wave aesthetic.
+- 72 radial frequency equalizer bars around the mascot perimeter.
+- Real-time speech amplitude & frequency reactive bar heights.
 - Click the Lychee to MUTE / UNMUTE the microphone at any time.
 - Pure transparent background (uses Windows transparentcolor keying).
 - Draggable anywhere on the screen with left mouse button (drag vs click detection).
@@ -41,51 +41,13 @@ _ICON_PATH = _ASSETS_DIR / "lychee_icon.png"
 # Color constants
 TRANSPARENT_KEY = "#000001"       # Windows transparent color key
 
-# ── Color Palettes for Multi-Strand Wave Layers ──────────────────────────────
-WAVE_PALETTES = {
-    # 🟢 Green: Listening (vivid emerald / mint harmonics)
-    "listening": [
-        "#009638",
-        "#00C853",
-        "#00E676",
-        "#00E676",
-        "#69F0AE",
-        "#B9F6CA",
-        "#00E676",
-    ],
-    # 🟡 Yellow: Not listening (warm amber / gold harmonics)
-    "not_listening": [
-        "#FF8F00",
-        "#FFA000",
-        "#FFD600",
-        "#FFD600",
-        "#FFE57F",
-        "#FFF59D",
-        "#FFC400",
-    ],
-    # 🔵 Blue: Working on command (electric cyan / deep sky blue harmonics)
-    "working": [
-        "#0091EA",
-        "#00B0FF",
-        "#00E5FF",
-        "#00B0FF",
-        "#80D8FF",
-        "#82B1FF",
-        "#40C4FF",
-    ],
-    # 🔴 Red: Error (crimson / coral harmonics)
-    "error": [
-        "#C62828",
-        "#D50000",
-        "#FF1744",
-        "#FF1744",
-        "#FF5252",
-        "#FF8A80",
-        "#FF1744",
-    ],
-}
+# ── Color Constants for Radial Equalizer Ring ─────────────────────────────────
+COLOR_LISTENING = "#00E676"       # 🟢 Green: Listening
+COLOR_NOT_LISTENING = "#FFD600"   # 🟡 Yellow: Not listening (standby / muted)
+COLOR_WORKING = "#00B0FF"         # 🔵 Blue: Working on the command (thinking / executing / speaking)
+COLOR_ERROR = "#FF1744"           # 🔴 Red: Error
 
-PRIMARY_COLORS = {
+BAR_COLORS = {
     "listening": "#00E676",
     "not_listening": "#FFD600",
     "working": "#00B0FF",
@@ -94,7 +56,7 @@ PRIMARY_COLORS = {
 
 
 class FloatingWidget:
-    """Always-on-top pure floating Lychee companion with audio-reactive circular abstract wave ring."""
+    """Always-on-top pure floating Lychee companion with radial speech equalizer ring."""
 
     def __init__(
         self,
@@ -140,7 +102,7 @@ class FloatingWidget:
         self._running = True
         self._thread = threading.Thread(target=self._run_tk_thread, daemon=True)
         self._thread.start()
-        logger.info("🍒 Floating Lychee mascot launched with speech-reactive soundwave ring.")
+        logger.info("🍒 Floating Lychee mascot launched with radial speech equalizer ring.")
 
     def stop(self) -> None:
         """Close and destroy the floating widget."""
@@ -152,16 +114,16 @@ class FloatingWidget:
         self._target_audio_level = max(0.0, min(1.0, float(level)))
 
     def set_listening(self) -> None:
-        """🟢 GREEN: Set status to active listening (audio-reactive wave)."""
+        """🟢 GREEN: Set status to active listening (audio-reactive radial equalizer)."""
         self._is_muted = False
         self._post_to_gui(lambda: self._set_state("listening"))
 
     def set_not_listening(self) -> None:
-        """🟡 YELLOW: Set status to not listening (calm sleeping wave)."""
+        """🟡 YELLOW: Set status to not listening (resting equalizer bars)."""
         self._post_to_gui(lambda: self._set_state("not_listening"))
 
     def set_working(self, detail: str = "") -> None:
-        """🔵 BLUE: Set status to working on the command (dynamic computing wave)."""
+        """🔵 BLUE: Set status to working on the command (sweeping wave equalizer)."""
         self._post_to_gui(lambda: self._set_state("working"))
 
     def set_executing(self, action_name: str = "") -> None:
@@ -231,24 +193,21 @@ class FloatingWidget:
             from PIL import Image, ImageTk, ImageEnhance
             if _ICON_PATH.exists():
                 img = Image.open(_ICON_PATH).convert("RGBA")
-                # 52x52 px size for the cute standalone fruit
-                img_resized = img.resize((52, 52), Image.Resampling.LANCZOS)
+                # 50x50 px size for cute mascot fruit
+                img_resized = img.resize((50, 50), Image.Resampling.LANCZOS)
                 self._lychee_photo_normal = ImageTk.PhotoImage(img_resized)
 
                 # Generate dull/sleeping grayscale version
                 r, g, b, a = img_resized.split()
                 rgb_img = Image.merge("RGB", (r, g, b))
-                # 1. Desaturate to 0% saturation (grayscale)
                 dull_rgb = ImageEnhance.Color(rgb_img).enhance(0.0)
-                # 2. Dim brightness to 65% for sleepy/dull aesthetic
                 dull_rgb = ImageEnhance.Brightness(dull_rgb).enhance(0.65)
-                # 3. Soft alpha transparency
                 dull_a = ImageEnhance.Brightness(a).enhance(0.80)
                 dull_img = Image.merge("RGBA", (*dull_rgb.split(), dull_a))
 
                 self._lychee_photo_dull = ImageTk.PhotoImage(dull_img)
                 self._lychee_photo = self._lychee_photo_normal
-                logger.debug("Cute Lychee mascot icons (normal vibrant + dull muted) loaded.")
+                logger.debug("Cute Lychee mascot icons loaded.")
         except Exception as exc:
             logger.debug("Could not load icon: %s", exc)
 
@@ -266,7 +225,7 @@ class FloatingWidget:
         # Load mascot icon
         self._load_icon()
 
-        # Canvas size: 96x96 px (allows generous room for wave crests)
+        # Canvas size: 96x96 px (allows room for dancing radial bars)
         widget_size = 96
         screen_w = root.winfo_screenwidth()
         screen_h = root.winfo_screenheight()
@@ -399,30 +358,27 @@ class FloatingWidget:
         self.stop()
         sys.exit(0)
 
-    # ─── Speech-Reactive Soundwave Drawing ────────────────────────────────────
+    # ─── Radial Speech Equalizer Drawing ─────────────────────────────────────
 
     def _animate_pulse(self) -> None:
-        """Smooth animation loop updating wave phase & audio reactivity."""
+        """Smooth animation loop updating equalizer phase & audio reactivity."""
         if not self._running or not self._root:
             return
 
-        # 1. Smoothly interpolate / lerp audio amplitude
-        self._current_audio_level = self._current_audio_level * 0.65 + self._target_audio_level * 0.35
-        self._target_audio_level *= 0.82  # Natural fast decay
+        # 1. Smoothly lerp audio amplitude
+        self._current_audio_level = self._current_audio_level * 0.60 + self._target_audio_level * 0.40
+        self._target_audio_level *= 0.80  # Fast natural decay
 
-        # 2. Advance wave phase based on current state & speech level
+        # 2. Advance rotation / wave phase based on state & speech
         if self._current_state == "not_listening" or self._is_muted:
-            # Slow calm drift for standby/muted
-            self._pulse_angle += 0.03
+            self._pulse_angle += 0.02  # Very slow calm resting drift
         elif self._current_state == "working":
-            # Fast energetic swirl while thinking/executing
-            self._pulse_angle += 0.16
+            self._pulse_angle += 0.15  # Fast sweeping wave while processing
         elif self._current_state == "error":
-            # Rapid jitter
-            self._pulse_angle += 0.22
+            self._pulse_angle += 0.25  # Rapid jitter
         else:
             # Listening: Speed reacts dynamically when speaking
-            self._pulse_angle += 0.08 + self._current_audio_level * 0.14
+            self._pulse_angle += 0.06 + self._current_audio_level * 0.15
 
         if self._pulse_angle > 2 * math.pi:
             self._pulse_angle -= 2 * math.pi
@@ -431,7 +387,7 @@ class FloatingWidget:
         self._pulse_id = self._root.after(35, self._animate_pulse)
 
     def _redraw(self) -> None:
-        """Render multi-strand circular abstract soundwave contours around the mascot."""
+        """Render 72 radial frequency equalizer bars around the mascot matching reference design."""
         canvas = self._canvas
         if not canvas:
             return
@@ -440,67 +396,67 @@ class FloatingWidget:
 
         cx = 48
         cy = 48
-        base_r = 30.5
+        r_inner = 28.0   # Base inner circle radius (just outside the mascot)
 
-        # Determine state palette and icon appearance
+        # Determine state color and icon appearance
         state_key = self._current_state
         if self._is_muted:
             state_key = "not_listening"
 
-        palette = WAVE_PALETTES.get(state_key, WAVE_PALETTES["listening"])
-        dot_color = PRIMARY_COLORS.get(state_key, PRIMARY_COLORS["listening"])
+        ring_color = BAR_COLORS.get(state_key, COLOR_LISTENING)
         use_dull_icon = (state_key == "not_listening")
 
-        # ── 1. Calculate Wave Fluctuation Amplitude ───────────────────────
-        if state_key == "listening":
-            # Audio-reactive: fluctuates in real-time between 1.8px (silence) and 12px (loud speech)
-            wave_amp = 1.8 + self._current_audio_level * 10.5
-        elif state_key == "working":
-            # Computing swirl oscillation
-            wave_amp = 3.6 + math.sin(self._pulse_angle * 1.5) * 2.2
-        elif state_key == "error":
-            wave_amp = 4.8 + math.sin(self._pulse_angle * 3.5) * 2.0
-        else:
-            # Subtle gentle resting wave for standby/muted
-            wave_amp = 1.2
+        # ── 1. Draw Thin Circular Inner Guide Line ────────────────────────
+        canvas.create_oval(
+            cx - r_inner, cy - r_inner,
+            cx + r_inner, cy + r_inner,
+            outline=ring_color,
+            width=1.0,
+        )
 
-        # ── 2. Draw Multi-Layered Soundwave Contours ───────────────────────
-        num_layers = len(palette)  # 7 concentric contour strands
-        num_points = 52            # 52 smooth vertices around circle
+        # ── 2. Draw 72 Radial Frequency Equalizer Bars ─────────────────────
+        num_bars = 72
 
-        for k, layer_color in enumerate(palette):
-            layer_pts: list[float] = []
-            delta_r = (k - num_layers / 2.0) * 1.55
-            delta_phi = k * 0.22
-            strand_amp = wave_amp * (0.85 + (k % 3) * 0.15)
+        for i in range(num_bars):
+            theta = i * 2 * math.pi / num_bars
 
-            for i in range(num_points):
-                theta = i * 2 * math.pi / num_points
+            # Harmonic frequency modulation equations for organic spectrum fluctuation
+            m1 = math.sin(3 * theta + self._pulse_angle) * 0.50
+            m2 = math.cos(5 * theta - self._pulse_angle * 1.4) * 0.32
+            m3 = math.sin(8 * theta + self._pulse_angle * 0.7) * 0.18
+            harmonic = abs(m1 + m2 + m3)
 
-                # Harmonic frequency wave equation (3rd, 5th, and 7th harmonics)
-                w1 = math.sin(3 * theta + self._pulse_angle + delta_phi) * 0.52
-                w2 = math.cos(5 * theta - self._pulse_angle * 1.3 + delta_phi) * 0.34
-                w3 = math.sin(7 * theta + self._pulse_angle * 0.8) * 0.18
+            # Per-bar organic texture variation
+            v = 0.65 + 0.35 * abs(math.sin(11 * theta + 0.5))
 
-                r = base_r + delta_r + strand_amp * (w1 + w2 + w3)
-                layer_pts.append(cx + r * math.cos(theta))
-                layer_pts.append(cy + r * math.sin(theta))
+            if state_key == "listening":
+                # Speech-reactive: expands from 2.0px (silence) up to 16.0px (loud speech)
+                bar_h = 2.0 + (self._current_audio_level * 14.5 + 1.2) * (harmonic * v)
+            elif state_key == "working":
+                # Sweeping computational wave around the perimeter
+                sweep = abs(math.sin(2 * theta - self._pulse_angle * 2.0))
+                bar_h = 2.5 + 7.5 * sweep * (0.8 + 0.2 * v)
+            elif state_key == "error":
+                # Spiky alert bars
+                bar_h = 3.0 + 8.0 * abs(math.sin(6 * theta + self._pulse_angle * 4.0))
+            else:
+                # Standby / Not Listening: calm, uniform short resting tick bars
+                bar_h = 1.8 + 1.0 * abs(math.sin(2 * theta + self._pulse_angle))
 
-            # Close contour loop
-            layer_pts.extend(layer_pts[:2])
+            x1 = cx + r_inner * math.cos(theta)
+            y1 = cy + r_inner * math.sin(theta)
+            x2 = cx + (r_inner + bar_h) * math.cos(theta)
+            y2 = cy + (r_inner + bar_h) * math.sin(theta)
 
-            # Line thickness: core strands slightly thicker for rich aesthetic depth
-            line_w = 1.6 if k in (2, 3) else 1.0
-
+            # Draw radial line with rounded ends
             canvas.create_line(
-                layer_pts,
-                fill=layer_color,
-                width=line_w,
-                smooth=True,
-                splinesteps=8,
+                x1, y1, x2, y2,
+                fill=ring_color,
+                width=1.4,
+                capstyle="round",
             )
 
-        # ── 3. Render Cute Lychee Mascot Image in Center ──────────────────
+        # ── 3. Render Cute Lychee Mascot in Center ─────────────────────────
         if use_dull_icon and self._lychee_photo_dull:
             canvas.create_image(cx, cy, image=self._lychee_photo_dull)
         elif self._lychee_photo_normal:
@@ -514,11 +470,11 @@ class FloatingWidget:
                 font=("Segoe UI Emoji", 26, "bold"),
             )
 
-        # ── 4. Micro Status Dot & Standby Badge ───────────────────────────
+        # ── 4. Micro Status LED Dot & Standby Badge ────────────────────────
         canvas.create_oval(
             cx + 14, cy + 14,
             cx + 24, cy + 24,
-            fill=dot_color,
+            fill=ring_color,
             outline="#12131C",
             width=1.5,
         )
