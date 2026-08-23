@@ -35,6 +35,30 @@ if ENV_FILE.exists():
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 
+# Groq model for conversational Q&A and planning
+GROQ_CHAT_MODEL = "openai/gpt-oss-120b"
+
+# Groq Whisper model for speech-to-text
+GROQ_STT_MODEL = "whisper-large-v3-turbo"
+
+
+# ─── Text-to-Speech Settings ─────────────────────────────────────────────────
+
+# Speech rate in words per minute (lower = slower, higher = faster)
+TTS_RATE = 175
+
+# Volume (0.0 to 1.0)
+TTS_VOLUME = 0.9
+
+# Voice gender preference: 'female' or 'male'
+TTS_VOICE_GENDER = "female"
+
+
+# ─── Conversation Memory ─────────────────────────────────────────────────────
+
+# Maximum number of user-assistant exchanges to remember in a session
+CONVERSATION_HISTORY_SIZE = 50
+
 
 # ─── UIA Executor Settings ───────────────────────────────────────────────────
 
