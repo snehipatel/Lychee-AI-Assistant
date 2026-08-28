@@ -131,3 +131,95 @@ class TestRuleParser:
         assert len(intents) == 1
         assert intents[0].action == Action.UNKNOWN
         assert intents[0].target == "help"
+
+    # ─── TYPE_TEXT with UI-location phrase stripping ──────────────────────
+
+    def test_type_text_trailing_text_box(self, parser):
+        """'write hello world in the text box' → TYPE_TEXT('hello world'), confidence 1.0."""
+        intents = parser.parse("write hello world in the text box")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "hello world"
+        assert intents[0].confidence == 1.0
+
+    def test_type_text_trailing_prompt_box(self, parser):
+        """'type my name is Snehi in the prompt box' → TYPE_TEXT('my name is Snehi')."""
+        intents = parser.parse("type my name is Snehi in the prompt box")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "my name is Snehi"
+        assert intents[0].confidence == 1.0
+
+    def test_type_text_leading_search_bar(self, parser):
+        """'in the search bar type python tutorials' → TYPE_TEXT('python tutorials')."""
+        intents = parser.parse("in the search bar type python tutorials")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "python tutorials"
+        assert intents[0].confidence == 1.0
+
+    def test_type_text_trailing_input_field(self, parser):
+        """'write some notes in the input field' → TYPE_TEXT('some notes')."""
+        intents = parser.parse("write some notes in the input field")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "some notes"
+        assert intents[0].confidence == 1.0
+
+    def test_type_text_leading_prompt_box_write(self, parser):
+        """'in the prompt box write testing 123' → TYPE_TEXT('testing 123')."""
+        intents = parser.parse("in the prompt box write testing 123")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "testing 123"
+        assert intents[0].confidence == 1.0
+
+    def test_search_regression_not_type_text(self, parser):
+        """'search for python tutorials' (no box/bar mention) → NAVIGATE/search, NOT TYPE_TEXT."""
+        intents = parser.parse("search for python tutorials")
+        assert len(intents) == 1
+        assert intents[0].action == Action.NAVIGATE
+        assert "google.com/search" in intents[0].parameters["url"]
+        assert "python+tutorials" in intents[0].parameters["url"]
+
+    # ─── Key Press, Send, Click, and Punctuation Tolerance ────────────────
+
+    def test_send_command(self, parser):
+        for cmd in ("send", "submit", "send it", "submit it", "send button", "Send button."):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.TYPE_TEXT, f"Failed for {cmd}"
+            assert intents[0].parameters.get("key") == "{ENTER}", f"Failed for {cmd}"
+
+    def test_press_enter_and_keys(self, parser):
+        for cmd, expected_key in (
+            ("press enter", "{ENTER}"),
+            ("hit enter", "{ENTER}"),
+            ("press tab", "{TAB}"),
+            ("hit tab", "{TAB}"),
+            ("press escape", "{ESC}"),
+            ("press backspace", "{BACKSPACE}"),
+            ("press space", "{ }"),
+        ):
+            intents = parser.parse(cmd)
+            assert len(intents) == 1, f"Failed for {cmd}"
+            assert intents[0].action == Action.TYPE_TEXT, f"Failed for {cmd}"
+            assert intents[0].parameters.get("key") == expected_key, f"Failed for {cmd}"
+
+    def test_click_commands(self, parser):
+        intents = parser.parse("click send")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters.get("key") == "{ENTER}"
+
+        intents = parser.parse("click ok")
+        assert len(intents) == 1
+        assert intents[0].action == Action.CLICK
+        assert intents[0].target == "ok"
+
+    def test_prompt_box_with_punctuation(self, parser):
+        intents = parser.parse("Write what is home cleaning in that prompt box.")
+        assert len(intents) == 1
+        assert intents[0].action == Action.TYPE_TEXT
+        assert intents[0].parameters["text"] == "what is home cleaning"
+
