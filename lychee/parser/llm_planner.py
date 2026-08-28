@@ -51,6 +51,7 @@ Available actions:
 - close_app: {"action": "close_app", "target": "<app_name or empty string to close active window>"}
 - navigate: {"action": "navigate", "target": "<full url including https://>"}
 - type_text: {"action": "type_text", "parameters": {"text": "<text to type>", "press_enter": true/false}}
+- click: {"action": "click", "target": "<button or element name (e.g. send, submit, search, ok, cancel)>"}
 - minimize: {"action": "minimize", "target": "<app_name or empty>"}
 - maximize: {"action": "maximize", "target": "<app_name or empty>"}
 - save: {"action": "save"}
@@ -69,7 +70,15 @@ Rules:
 4. When user asks to search on Google or look up anything on the web:
    - open_app: chrome
    - navigate: https://www.google.com/search?q=<url_encoded_query>
-5. Output STRICT JSON format only:
+5. If the user mentions writing/typing into 'the text box', 'the prompt box', 'the search bar',
+   'the input field', 'the input box', or similar, this means TYPE_TEXT into the currently focused
+   element — do NOT interpret this as a search query or navigation. Strip the location phrase and
+   use the remaining text as the content to type.
+   Output: {"plan": [{"action": "type_text", "parameters": {"text": "<content>", "press_enter": false}}]}
+6. When the user asks to send, submit, press enter, or click a button (e.g. "press enter", "send", "submit", "send button", "click send", "click submit"):
+   Output: {"plan": [{"action": "type_text", "parameters": {"key": "{ENTER}", "key_name": "Enter"}}]}
+   DO NOT search Google or open a new browser tab!
+7. Output STRICT JSON format only:
    {"plan": [{"action": "...", "target": "...", "parameters": {...}}]}
 """
 
@@ -170,7 +179,8 @@ class LLMPlanner:
         if rp_intent and rp_intent.action in (
             Action.MEDIA_CONTROL, Action.SELECT_RESULT, Action.SCROLL,
             Action.NEW_TAB, Action.CLOSE_TAB, Action.SAVE,
-            Action.MINIMIZE, Action.MAXIMIZE, Action.CLOSE_APP, Action.TYPE_TEXT
+            Action.MINIMIZE, Action.MAXIMIZE, Action.CLOSE_APP, Action.TYPE_TEXT,
+            Action.CLICK
         ):
             return [rp_intent]
 
@@ -278,6 +288,40 @@ class LLMPlanner:
                 if alias in lower:
                     return [Intent(action=Action.CLOSE_APP, target=alias, raw_text=raw)]
             return [Intent(action=Action.CLOSE_APP, target="", raw_text=raw)]
+
+        # ─── Safety Net: Detect "text box" / "prompt box" / "search bar" mentions ──
+        # If the command mentions a UI input target, treat as TYPE_TEXT, not search.
+        _UI_INPUT_KEYWORDS = ("text box", "textbox", "prompt box", "search bar", "input field", "input box")
+        if any(kw in lower for kw in _UI_INPUT_KEYWORDS):
+            # Strip the location phrase and any leading write/type verb
+            text_content = lower
+            for kw in _UI_INPUT_KEYWORDS:
+                text_content = text_content.replace(kw, "")
+            text_content = re.sub(
+                r"^\s*(?:in(?:to)?|on)\s+(?:the|this|that|a)\s*", "", text_content, flags=re.IGNORECASE
+            ).strip()
+            text_content = re.sub(
+                r"^(?:write|type|enter|input|say|dictate|put)\s+", "", text_content, flags=re.IGNORECASE
+            ).strip()
+            # Also strip trailing prepositions left over
+            text_content = re.sub(r"\s+(?:in(?:to)?|on)\s+(?:the|this|that|a)?\s*$", "", text_content).strip()
+            if text_content:
+                # Use original casing from raw input where possible
+                raw_content = raw
+                for kw in _UI_INPUT_KEYWORDS:
+                    raw_content = re.sub(re.escape(kw), "", raw_content, flags=re.IGNORECASE)
+                raw_content = re.sub(
+                    r"^\s*(?:in(?:to)?|on)\s+(?:the|this|that|a)\s*", "", raw_content, flags=re.IGNORECASE
+                ).strip()
+                raw_content = re.sub(
+                    r"^(?:write|type|enter|input|say|dictate|put)\s+", "", raw_content, flags=re.IGNORECASE
+                ).strip()
+                raw_content = re.sub(r"\s+(?:in(?:to)?|on)\s+(?:the|this|that|a)?\s*$", "", raw_content).strip()
+                return [Intent(action=Action.TYPE_TEXT, parameters={"text": raw_content or text_content}, raw_text=raw)]
+
+        # ─── Safety Net: Send, submit, press enter, click button ───────────
+        if any(lower == kw or lower.startswith(kw + " ") or lower.endswith(" " + kw) for kw in ("send", "submit", "press enter", "hit enter", "send button", "click send", "send message")):
+            return [Intent(action=Action.TYPE_TEXT, parameters={"key": "{ENTER}", "key_name": "Enter"}, raw_text=raw)]
 
         # ─── Fallback: Google Search whatever the user said ────────────────
         encoded = urllib.parse.quote_plus(raw)
