@@ -21,35 +21,48 @@ venv\Scripts\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Run
+# Run Desktop Assistant (Voice + Companion Overlay)
 python main.py
+
+# Run in Text Mode
+python main.py --text
+
+# Launch Analytics Dashboard
+streamlit run dashboard/app.py
 ```
 
 ## Project Structure
 
 ```
 lychee/
-├── core/          # Pipeline orchestrator
-├── input/         # Text input (MVP), voice input (stretch)
-├── parser/        # Intent parsing (rule-based MVP, ML stretch)
-├── executor/      # Windows UIA executor
-├── verifier/      # Action verification
-├── logger/        # SQLite action logging
-├── mining/        # Pattern mining (Apriori/FP-Growth)
+├── core/          # Pipeline orchestrator & conversational AI
+├── input/         # Speech recognition (Groq Whisper / Vosk) & text input
+├── parser/        # Intent parsing (Rule-based, ML classifier, LLM planner)
+├── executor/      # Windows UIA desktop executor
+├── verifier/      # UI state verification & retry loop
+├── security/      # Content-scoped action sandbox
+├── logger/        # SQLite action & failure logging
+├── mining/        # Pattern mining (FP-Growth via mlxtend)
+├── ui/            # Floating mascot companion with radial equalizer
 └── config.py      # Central configuration
 
-dashboard/         # Streamlit dashboard
-tests/             # Unit and integration tests
+dashboard/         # Streamlit analytics dashboard (3 views)
+notebooks/         # Pattern mining analysis Jupyter notebook
+tests/             # Unit and integration test suite
 ```
 
 ## Current Status
 
-🔧 Phase 1: Building UIA Executor
+✅ Complete (Phases 1–6): UIA Automation, Hybrid Parsing, Voice Engine, UI Mascot, Verification Loop, Security Sandbox, Pattern Mining, and Streamlit Dashboard.
 
 ## Tech Stack
 
 - **Language**: Python 3.11+
 - **UIA**: pywinauto + uiautomation
-- **Database**: SQLite
-- **Mining**: mlxtend
+- **Speech**: Groq Whisper STT + pyttsx3 SAPI5 TTS
+- **Reasoning**: Groq LLM (Llama-3.3-70B / GPT-OSS-120B)
+- **UI Mascot**: Tkinter (Alpha-transparent canvas with harmonic radial animation)
+- **Database**: SQLite (WAL mode)
+- **Mining**: mlxtend (FP-Growth + Association Rules)
 - **Dashboard**: Streamlit
+- **Testing**: pytest (125 tests)
