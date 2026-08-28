@@ -15,9 +15,10 @@ groq>=0.4.0
 # Voice Output (Text-to-Speech)
 pyttsx3>=2.90
 
-# Mining (Phase 5)
+# Mining & Analytics (Phase 5)
 mlxtend>=0.23.0
 pandas>=2.0.0
+matplotlib>=3.7.0
 
 # Dashboard (Phase 6)
 streamlit>=1.30.0
