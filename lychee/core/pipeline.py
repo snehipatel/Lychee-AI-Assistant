@@ -39,6 +39,7 @@ if hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
+from lychee.config import VERIFY_SETTLE_TIME
 from lychee.core.context import SessionContext
 from lychee.core.conversation import ConversationEngine
 from lychee.executor.uia_executor import UIAExecutor
@@ -46,6 +47,8 @@ from lychee.logger.action_logger import ActionLogger
 from lychee.output.tts_engine import TTSEngine
 from lychee.parser.intent import Action, Intent
 from lychee.parser.smart_parser import SmartParser
+from lychee.security.sandbox import ActionSandbox
+from lychee.verifier.state_verifier import StateVerifier
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +135,8 @@ class Pipeline:
         overlay: Any | None = None,
         context: SessionContext | None = None,
         action_logger: ActionLogger | None = None,
+        verifier: StateVerifier | None = None,
+        sandbox: ActionSandbox | None = None,
         session_id: str | None = None,
     ) -> None:
         self.parser = parser or SmartParser()
@@ -141,6 +146,8 @@ class Pipeline:
         self.overlay = overlay
         self.context = context or SessionContext()
         self.logger = action_logger or ActionLogger()
+        self.verifier = verifier or StateVerifier()
+        self.sandbox = sandbox or ActionSandbox()
         self.session_id = session_id or str(uuid.uuid4())
 
     def execute_command(self, raw_text: str) -> list[dict[str, Any]]:
@@ -295,8 +302,30 @@ class Pipeline:
 
         return [{"success": True, "action": "answer_question", "message": answer}]
 
+    def _get_target_hint(self, intent: Intent) -> tuple[str, str]:
+        """Return (window_title, app_name) hints for state capture/verification."""
+        if intent.action == Action.OPEN_APP:
+            return "", intent.target
+        elif intent.action == Action.CLOSE_APP:
+            target = intent.target.strip()
+            if target and target.lower() not in ("this", "window", "it", "the window", "current", ""):
+                return target, target
+            active = getattr(self.context, "active_app", "")
+            return active, active
+        elif intent.action == Action.TYPE_TEXT:
+            win = intent.parameters.get("window", intent.target)
+            active = getattr(self.context, "active_app", "")
+            return win or active, active or "notepad"
+        elif intent.action == Action.NAVIGATE:
+            url = intent.parameters.get("url", intent.target)
+            return url or "Chrome", "chrome"
+        elif intent.action in (Action.MINIMIZE, Action.MAXIMIZE):
+            target = intent.target or getattr(self.context, "active_app", "")
+            return target, target
+        return intent.target, ""
+
     def _handle_task(self, raw: str) -> list[dict[str, Any]]:
-        """Handle desktop automation tasks: parse → execute → speak confirmation.
+        """Handle desktop automation tasks: parse → execute → verify → speak confirmation.
 
         Args:
             raw: The user's task command.
@@ -326,15 +355,9 @@ class Pipeline:
 
         results: list[dict[str, Any]] = []
 
-        # 2. Execute each intent sequentially and log outcome
+        # 2. Execute each intent sequentially with sandbox check, state verification and retry loop
         for i, intent in enumerate(intents):
             logger.info("Executing step %d/%d: %s (confidence=%.2f)", i + 1, len(intents), intent, intent.confidence)
-
-            if self.overlay:
-                self.overlay.set_executing(intent.target or intent.action.value)
-
-            result = self.executor.execute(intent)
-            results.append(result)
 
             # Determine parser classification tier for analytics
             if intent.confidence >= 1.0:
@@ -343,6 +366,75 @@ class Pipeline:
                 parser_type = "rule_fuzzy"
             else:
                 parser_type = "llm_planner"
+
+            # Check security sandbox
+            is_safe, block_reason = self.sandbox.is_safe(intent)
+            if not is_safe:
+                logger.warning("Intent blocked by security sandbox: %s (%s)", intent, block_reason)
+                result = {
+                    "success": False,
+                    "action": intent.action.value,
+                    "target": intent.target,
+                    "message": f"Security Sandbox: {block_reason}",
+                    "duration_ms": 0.0,
+                }
+                results.append(result)
+                self.logger.log_action(
+                    session_id=self.session_id,
+                    raw_text=raw,
+                    intent=intent,
+                    execution_result=result,
+                    parser_type=parser_type,
+                )
+                self.logger.log_failure(
+                    session_id=self.session_id,
+                    raw_text=raw,
+                    failure_reason="security_blocked",
+                    details=block_reason,
+                )
+                if self.overlay:
+                    self.overlay.set_error("Blocked by security sandbox")
+                if self.tts:
+                    self.tts.speak("I can't do that — it looks like it could be harmful.")
+                break
+
+            if self.overlay:
+                self.overlay.set_executing(intent.target or intent.action.value)
+
+            # Capture pre-execution state
+            win_hint, app_hint = self._get_target_hint(intent)
+            pre_state = self.verifier.capture_state(window_title=win_hint, app_name=app_hint)
+
+            # Execute intent
+            result = self.executor.execute(intent)
+
+            # Verification & retry loop
+            if result.get("success", False):
+                settle_delay = max(0.5, float(VERIFY_SETTLE_TIME))
+                time.sleep(settle_delay)
+                post_state = self.verifier.capture_state(window_title=win_hint, app_name=app_hint)
+                verified, verify_reason = self.verifier.verify_action(intent, pre_state, post_state)
+
+                if not verified:
+                    logger.warning("Verification failed for %s: %s. Retrying action once...", intent, verify_reason)
+                    time.sleep(settle_delay)
+                    pre_retry_state = self.verifier.capture_state(window_title=win_hint, app_name=app_hint)
+                    retry_result = self.executor.execute(intent)
+
+                    if retry_result.get("success", False):
+                        time.sleep(settle_delay)
+                        post_retry_state = self.verifier.capture_state(window_title=win_hint, app_name=app_hint)
+                        verified, verify_reason = self.verifier.verify_action(intent, pre_retry_state, post_retry_state)
+                        if verified:
+                            result = retry_result
+                        else:
+                            result = retry_result
+                            result["success"] = False
+                            result["message"] = f"Verification failed: {verify_reason}"
+                    else:
+                        result = retry_result
+
+            results.append(result)
 
             # Log to SQLite action store
             self.logger.log_action(
@@ -353,23 +445,24 @@ class Pipeline:
                 parser_type=parser_type,
             )
 
-            # Update session context after execution
+            # Update session context or handle failure
             if result.get("success", False):
                 self.context.update(intent)
             else:
-                logger.error("Step failed: %s", result.get("message"))
+                failure_msg = result.get("message", "Action failed")
+                logger.error("Step failed: %s", failure_msg)
                 self.logger.log_failure(
                     session_id=self.session_id,
                     raw_text=raw,
-                    failure_reason="execution_error",
-                    details=result.get("message", "Action execution failed"),
+                    failure_reason="verification_failed" if "Verification failed" in failure_msg else "execution_error",
+                    details=failure_msg,
                 )
                 if self.overlay:
-                    self.overlay.set_error(result.get("message", "Action failed"))
+                    self.overlay.set_error(failure_msg)
 
                 # Speak the error
                 if self.tts:
-                    self.tts.speak(f"Sorry, that didn't work. {result.get('message', '')}")
+                    self.tts.speak(f"Sorry, that didn't work. {failure_msg}")
 
                 break
 
@@ -387,3 +480,4 @@ class Pipeline:
                 self.tts.speak(f"Done! {last_msg}")
 
         return results
+
