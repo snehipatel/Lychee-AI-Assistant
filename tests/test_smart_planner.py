@@ -81,6 +81,22 @@ class TestLLMWorkflowPlanner:
         assert intents[0].action == Action.CLOSE_APP
         assert intents[0].target == "notepad"
 
+    def test_text_box_safety_net(self, planner):
+        """LLMPlanner safety net: 'write hello world in the text box' → TYPE_TEXT, not search."""
+        intents = planner.plan("write hello world in the text box")
+        assert len(intents) >= 1
+        # Should contain a TYPE_TEXT action (either from RuleParser passthrough or safety net)
+        type_intents = [i for i in intents if i.action == Action.TYPE_TEXT]
+        assert len(type_intents) >= 1
+        assert "hello world" in type_intents[0].parameters["text"].lower()
+
+    def test_prompt_box_safety_net(self, planner):
+        """LLMPlanner safety net catches 'prompt box' mention even without standard verb."""
+        intents = planner.plan("put my feedback in the prompt box")
+        assert len(intents) >= 1
+        type_intents = [i for i in intents if i.action == Action.TYPE_TEXT]
+        assert len(type_intents) >= 1
+
 
 class TestSmartHybridParser:
     """Test suite for SmartParser fast-path vs LLM router."""
