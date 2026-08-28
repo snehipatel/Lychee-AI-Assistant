@@ -66,6 +66,24 @@ _SEARCH_VERBS = frozenset({
     "search for", "search", "google search", "google", "find", "look up", "query",
 })
 
+# Regex pattern matching trailing UI-location phrases like "in the text box",
+# "into the prompt box", "in this search bar", "in the input field", etc.
+_LOCATION_SUFFIX_RE = re.compile(
+    r"\s+(?:in(?:to)?|on)\s+(?:the|this|that|a)\s+"
+    r"(?:text|prompt|search|input|chat|message|address|url|comment|reply)?\s*"
+    r"(?:box|bar|field|area|input)[.!?,;]?\s*$",
+    re.IGNORECASE,
+)
+
+# Regex pattern matching leading UI-location phrases like "in the text box write ...",
+# "in the prompt box type ...", etc.
+_LOCATION_PREFIX_RE = re.compile(
+    r"^(?:in(?:to)?|on)\s+(?:the|this|that|a)\s+"
+    r"(?:text|prompt|search|input|chat|message|address|url|comment|reply)?\s*"
+    r"(?:box|bar|field|area|input)\s+",
+    re.IGNORECASE,
+)
+
 
 class RuleParser:
     """Parses text into an ordered list of Intent objects with calibrated confidence scores."""
@@ -119,6 +137,8 @@ class RuleParser:
     def _parse_single_command(self, raw: str) -> Intent | None:
         """Match a single command fragment against rule patterns, canonical dictionaries, and fuzzy matching."""
         s = raw.strip()
+        # Strip trailing punctuation from voice STT (e.g. 'Send button.' → 'Send button')
+        s = re.sub(r"[.!?,;]+$", "", s).strip()
         lower = s.lower()
 
         # ─── 1. System / Lifecycle Commands ───────────────────────────────
@@ -131,8 +151,80 @@ class RuleParser:
         if re.match(r"^(?:save|save\s+file|save\s+document|save\s+it|ctrl\s+s)$", lower):
             return Intent(action=Action.SAVE, confidence=1.0, raw_text=raw)
 
-        if re.match(r"^(?:new\s+line|next\s+line|add\s+(?:a\s+)?new\s+line|press\s+enter|hit\s+enter)$", lower):
+        # ─── 1b. Keyboard Key Presses ─────────────────────────────────────
+        # "press enter", "hit tab", "press escape", "press backspace", etc.
+        _KEY_MAP = {
+            "enter": ("{ENTER}", "Enter"),
+            "return": ("{ENTER}", "Enter"),
+            "tab": ("{TAB}", "Tab"),
+            "escape": ("{ESC}", "Escape"),
+            "esc": ("{ESC}", "Escape"),
+            "backspace": ("{BACKSPACE}", "Backspace"),
+            "back space": ("{BACKSPACE}", "Backspace"),
+            "delete": ("{DELETE}", "Delete"),
+            "del": ("{DELETE}", "Delete"),
+            "space": ("{ }", "Space"),
+            "spacebar": ("{ }", "Space"),
+            "space bar": ("{ }", "Space"),
+            "up": ("{UP}", "Up"),
+            "up arrow": ("{UP}", "Up"),
+            "down": ("{DOWN}", "Down"),
+            "down arrow": ("{DOWN}", "Down"),
+            "left": ("{LEFT}", "Left"),
+            "left arrow": ("{LEFT}", "Left"),
+            "right": ("{RIGHT}", "Right"),
+            "right arrow": ("{RIGHT}", "Right"),
+            "home": ("{HOME}", "Home"),
+            "end": ("{END}", "End"),
+        }
+
+        key_match = re.match(r"^(?:press|hit|push)\s+(?:the\s+)?(.+?)(?:\s+key|\s+button)?$", lower)
+        if key_match:
+            key_name = key_match.group(1).strip()
+            if key_name in _KEY_MAP:
+                key_code, display_name = _KEY_MAP[key_name]
+                return Intent(action=Action.TYPE_TEXT, parameters={"key": key_code, "key_name": display_name}, confidence=1.0, raw_text=raw)
+
+        # "new line", "next line", "add new line" → Enter
+        if re.match(r"^(?:new\s+line|next\s+line|add\s+(?:a\s+)?new\s+line)$", lower):
             return Intent(action=Action.TYPE_TEXT, parameters={"text": "\n", "press_enter": True}, confidence=1.0, raw_text=raw)
+
+        # "send", "submit", "send it", "submit it", "send button" → press Enter (common in chat/form contexts)
+        if re.match(r"^(?:send|submit|send\s+it|submit\s+it|send\s+message|send\s+this|send\s+button|submit\s+button|send\s+the\s+message|submit\s+the\s+message)$", lower):
+            return Intent(action=Action.TYPE_TEXT, parameters={"key": "{ENTER}", "key_name": "Enter"}, confidence=1.0, raw_text=raw)
+
+        # Standalone "[name] button" (e.g. "search button", "ok button", "login button")
+        btn_match = re.match(r"^(.+?)\s+button$", lower)
+        if btn_match:
+            b_name = btn_match.group(1).strip()
+            if b_name in ("send", "submit"):
+                return Intent(action=Action.TYPE_TEXT, parameters={"key": "{ENTER}", "key_name": "Enter"}, confidence=1.0, raw_text=raw)
+            elif b_name in _KEY_MAP:
+                k_code, d_name = _KEY_MAP[b_name]
+                return Intent(action=Action.TYPE_TEXT, parameters={"key": k_code, "key_name": d_name}, confidence=1.0, raw_text=raw)
+            elif b_name not in ("the", "this", "that", "a"):
+                return Intent(action=Action.CLICK, target=b_name, parameters={"element": b_name}, confidence=0.90, raw_text=raw)
+
+        # ─── 1c. Generic Click / Tap Element ──────────────────────────────
+        # "click send", "click on the submit button", "tap ok", "click yes"
+        click_match = re.match(
+            r"^(?:click|tap|press)\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+button)?$",
+            lower
+        )
+        if click_match:
+            element_name = click_match.group(1).strip()
+            # Don't match if it's a keyboard key name (handled above)
+            # Don't match if it contains ordinals — those are SELECT_RESULT targets
+            _ORDINAL_WORDS = ("first", "second", "third", "fourth", "fifth", "sixth",
+                              "seventh", "eighth", "ninth", "tenth")
+            has_ordinal = any(w in element_name for w in _ORDINAL_WORDS) or re.search(r"\d+(?:st|nd|rd|th)\b", element_name)
+            if (element_name not in _KEY_MAP
+                    and element_name not in ("enter", "return", "tab", "escape", "esc", "backspace", "delete", "space")
+                    and not has_ordinal):
+                if element_name in ("send", "submit"):
+                    # Clicking send/submit in a chat/web interface can either press Enter or click the button
+                    return Intent(action=Action.TYPE_TEXT, parameters={"key": "{ENTER}", "key_name": "Enter"}, confidence=1.0, raw_text=raw)
+                return Intent(action=Action.CLICK, target=element_name, parameters={"element": element_name}, confidence=0.90, raw_text=raw)
 
         # ─── 2. Interactive Navigation: Scrolling ─────────────────────────
         if re.match(r"^(?:scroll\s+(?:the\s+)?page\s+up|scroll\s+up|page\s+up)$", lower):
@@ -262,7 +354,23 @@ class RuleParser:
         for verb in self._sorted_type_verbs:
             if lower.startswith(verb + " "):
                 text_to_type = raw[len(verb):].strip()
-                return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, confidence=1.0, raw_text=raw)
+                # Strip trailing location phrases like "in the text box"
+                text_to_type = _LOCATION_SUFFIX_RE.sub("", text_to_type).strip()
+                if text_to_type:
+                    return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, confidence=1.0, raw_text=raw)
+
+        # ─── 9.5 Reordered location-first phrasing ───────────────────────
+        # "in the text box write hello world", "in the prompt box type my name"
+        loc_prefix_match = _LOCATION_PREFIX_RE.match(lower)
+        if loc_prefix_match:
+            remainder = raw[loc_prefix_match.end():].strip()
+            remainder_lower = remainder.lower()
+            for verb in self._sorted_type_verbs:
+                if remainder_lower.startswith(verb + " "):
+                    text_to_type = remainder[len(verb):].strip()
+                    if text_to_type:
+                        return Intent(action=Action.TYPE_TEXT, parameters={"text": text_to_type}, confidence=1.0, raw_text=raw)
+
 
         # ─── 10. Navigation & Search ──────────────────────────────────────
         for verb in self._sorted_nav_verbs:
