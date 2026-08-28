@@ -249,17 +249,17 @@ class UIAExecutor:
 
         Parameters (from intent.parameters):
             text: The text to type.
+            key: Optional raw pywinauto key code to send (e.g. '{ENTER}', '{TAB}').
+                 When present, sends this key directly instead of pasting text.
             element: Optional element name to focus before typing.
             window: Optional window title to target.
             press_enter: If True, press Enter after typing (default: False).
         """
-        text = intent.parameters.get("text", "")
-        if not text:
-            raise ExecutionError("No text provided to type.", Action.TYPE_TEXT)
+        # pyrefly: ignore [missing-import]
+        from pywinauto.keyboard import send_keys
 
         element_name = intent.parameters.get("element", "")
         window_title = intent.parameters.get("window", intent.target)
-        press_enter = intent.parameters.get("press_enter", False)
 
         if element_name:
             wrapper = self._find_element(
@@ -269,10 +269,21 @@ class UIAExecutor:
             wrapper.click_input()
             time.sleep(0.2)
 
+        # Raw keypress mode (e.g. "press enter", "press tab")
+        raw_key = intent.parameters.get("key", "")
+        if raw_key:
+            send_keys(raw_key)
+            key_name = intent.parameters.get("key_name", raw_key)
+            return f"Pressed {key_name}"
+
+        text = intent.parameters.get("text", "")
+        if not text:
+            raise ExecutionError("No text provided to type.", Action.TYPE_TEXT)
+
+        press_enter = intent.parameters.get("press_enter", False)
+
         # Use clipboard paste for fast, 100% accurate text entry without pywinauto key corruption
         import pyperclip
-        # pyrefly: ignore [missing-import]
-        from pywinauto.keyboard import send_keys
 
         pyperclip.copy(text)
         send_keys("^v")
